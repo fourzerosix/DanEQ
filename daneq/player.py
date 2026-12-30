@@ -63,11 +63,12 @@ def scan(paths, recursive: bool = False) -> List[str]:
                 out += [str(p / f) for f in sorted(os.listdir(p), key=natural_key) if is_audio(f) and (p / f).is_file()]
         elif p.suffix.lower() in PLAYLIST_EXTS and p.is_file():
             base = p.parent
-            for line in p.read_text(errors="replace").splitlines():
+            pls = p.suffix.lower() == ".pls"
+            for line in p.read_text(encoding="utf-8-sig", errors="replace").splitlines():
                 line = line.strip()
-                if line.lower().startswith("file") and "=" in line:      # .pls
-                    line = line.split("=", 1)[1].strip()
-                if not line or line.startswith("#") or "=" in line[:12]:
+                if pls:                                  # only the FileN= lines name a track
+                    line = line.split("=", 1)[1].strip() if re.match(r"file\d+\s*=", line, re.I) else ""
+                if not line or line.startswith("#"):
                     continue
                 q = Path(line)
                 out.append(str(q if q.is_absolute() else base / q))
@@ -236,7 +237,12 @@ def open_decoder(path: str, rate: int) -> Decoder:
 
 # ---- stream buffer ------------------------------------------------------------------------------
 class SourceBuffer:
-    """Random access (forward moving window) over a decoder, indexed in source samples."""
+    """Random access (forward moving window) over a decoder, indexed in source samples.
+
+    It remembers the last couple of seconds, so a short jump back (the CHOP key) needs no decoder seek.
+    """
+
+    HISTORY = 2.0
 
     def __init__(self, decoder: Decoder):
         self.dec = decoder
@@ -250,6 +256,8 @@ class SourceBuffer:
 
     def seek(self, pos: int) -> None:
         pos = max(int(pos), 0)
+        if self.start <= pos <= self.end and len(self.buf):
+            return
         self.dec.seek(pos / float(self.dec.rate))
         self.buf = np.zeros((0, 2), np.float32)
         self.start, self.eof = pos, False
@@ -271,7 +279,7 @@ class SourceBuffer:
         return out
 
     def trim(self, keep_from: int) -> None:
-        n = keep_from - self.start
+        n = keep_from - int(self.HISTORY * self.dec.rate) - self.start
         if n > 8192:
             n = min(n, len(self.buf))
             self.buf = self.buf[n:]
@@ -375,6 +383,8 @@ class Resampler:
 class TrackPlayback:
     """Everything needed to play one track with live tempo/pitch/screw."""
 
+    SMOOTH = 256
+
     def __init__(self, path: str, rate: int, decoder: Optional[Decoder] = None):
         self.path, self.rate = path, rate
         self.dec = decoder if decoder is not None else open_decoder(path, rate)
@@ -384,12 +394,11 @@ class TrackPlayback:
         self.rp = 0                       # raw read pointer (source samples)
         self.mode_wsola = False
         self.exhausted = False
-        self.fade = 256
         self.title = self.dec.title or Path(path).stem
         self.duration = self.dec.duration
         self._resampling = False
         self._last = np.zeros(2, np.float32)
-        self._declick = 0
+        self._declick = self.SMOOTH      # from silence at the start of a track
 
     # position in seconds of the source
     def position(self) -> float:
@@ -407,7 +416,7 @@ class TrackPlayback:
         self.rs.reset()
         self.s1 = np.zeros((0, 2), np.float32)
         self.exhausted = False
-        self.fade = 256
+        self._declick = self.SMOOTH          # glide from the last sample heard, so jumping around never clicks
 
     def close(self) -> None:
         self.dec.close()
@@ -463,11 +472,6 @@ class TrackPlayback:
             self._declick -= k
         if len(out):
             self._last = out[-1].copy()
-        if self.fade > 0:
-            k = min(self.fade, len(out))
-            out = out.copy()
-            out[:k] *= np.linspace(0.0, 1.0, k, dtype=np.float32)[:, None]
-            self.fade -= k
         finished = self.exhausted and len(self.s1) == 0
         return out, finished
 
@@ -501,6 +505,7 @@ class FilePlayer:
         self._lock = threading.Lock()
         self._zero = np.zeros((block, 2), np.float32)
         self._failures = 0
+        self._running = False
         self.set_playlist(paths, start)
 
     # ---- queries
@@ -550,14 +555,19 @@ class FilePlayer:
         if old:
             old.close()
         self._failures = 0
-        if tracks:
-            self._load(self.index)
+        if tracks and not self._load(self.index):
+            message = self.message
+            if self._step(1):                        # skip an unreadable first track instead of sitting there silent
+                self.message = f"skipped {message}"
+            else:
+                self.playing, self.ended = False, True
 
     def add(self, paths) -> None:
+        paths = list(paths)
         with self._lock:
             had = bool(self.tracks)
             self.tracks += [Track(p) for p in paths]
-            self.order += list(range(len(self.tracks) - len(list(paths)), len(self.tracks)))
+            self.order += range(len(self.tracks) - len(paths), len(self.tracks))
         if not had and self.tracks:
             self._load(0)
 
@@ -638,6 +648,10 @@ class FilePlayer:
                 self.cur.seek(self.cur.position() + delta)
                 self.ended = False
 
+    def chop(self, seconds: float = 0.5) -> None:
+        """Jump back a beat and play it again: the 'chopped' half of chopped and screwed."""
+        self.seek_rel(-abs(seconds))
+
     def cycle_repeat(self) -> str:
         self.repeat = self.REPEAT_MODES[(self.REPEAT_MODES.index(self.repeat) + 1) % 3]
         return self.repeat
@@ -657,12 +671,18 @@ class FilePlayer:
         return tempo, pitch, screw
 
     def read_block(self) -> np.ndarray:
-        if not self.playing or self.cur is None:
+        run = self.playing
+        if self.cur is None or self.ended or not (run or self._running):
+            self._running = False
             return self._zero
         with self._lock:
             cur = self.cur
             tempo, pitch, screw = self._speed()
             blk, finished = cur.render(self.block, tempo, pitch, screw)
+        if run != self._running:                     # fade over one block on play and pause, so neither clicks
+            w = np.linspace(0.0, 1.0, len(blk), dtype=np.float32)[:, None]
+            blk = blk * (w if run else 1.0 - w)
+            self._running = run
         if finished:
             self._on_track_end()
         return blk

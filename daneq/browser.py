@@ -52,7 +52,7 @@ class Browser:
                     entries.append(Entry(n, p, False, p.stat().st_size))
             except OSError:
                 continue
-        entries.sort(key=lambda e: (not e.is_dir,))      # directories first, natural order kept inside each group
+        entries.sort(key=lambda e: not e.is_dir)      # directories first, natural order kept inside each group
         if self.cwd.parent != self.cwd:
             entries.insert(0, Entry("..", self.cwd.parent, True))
         self.entries = entries

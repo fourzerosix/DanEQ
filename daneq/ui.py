@@ -5,40 +5,44 @@ import curses
 import math
 import os
 import time
-from collections import deque
+import warnings
+from pathlib import Path
 
 import numpy as np
 
 from . import __version__, visuals
 from .braille import Canvas, blit
 from .browser import Browser, human_size
-from .dsp import GAIN_MAX, GAIN_MIN, PRESET_ORDER, Spectrum, fmt_freq, preset_gains, to_apo
+from .config import number
+from .dsp import GAIN_MAX, GAIN_MIN, KINDS, PRESET_ORDER, Spectrum, fmt_freq, preset_gains, to_apo
 from .effects import SpeedControl
-from .nerd import Collector, NerdView
-from .player import AUDIO_EXTS, format_time, scan
+from .nerd import NerdView
+from .player import format_time, scan
 from .themes import STEPS, THEME_ORDER, THEMES, gradient, rgb_to_256
 
 MIN_H = 24
 RANGE_DB = 44.0
 GRAD_8 = [2, 2, 3, 3, 1, 1]
 RIP = "R.I.P. D.J.E. [08/13/1976 - 11/01/2011]"
-VIEWS = ["Spectrum"]          # filled in by App (visual names follow)
+KIND_LABEL = {"peak": "bell", "lowshelf": "low shelf", "highshelf": "high shelf"}
 HELP = [
     ("Esc", "menu (like btop)"),
     ("Left/Right h/l", "select band / knob"), ("Up/Down k/j", "gain / knob +- fine"),
     ("PgUp/PgDn K/J", "gain / knob +- coarse"), ("0", "zero band / reset knob"),
     ("r", "reset all (FX: reset effect)"), ("b", "bypass EQ (FX mode: rack)"),
+    ("- / =", "band frequency down / up (_ + coarse)"), ("; / '", "band Q wider / narrower"),
+    ("y", "band type: bell, shelves"), ("\\", "band back to its standard spot"),
     ("p / P", "next / previous EQ preset"), ("[ / ]", "preamp -/+ 0.5 dB"),
     ("a", "auto headroom"), ("f", "toggle FX rack"),
     ("Tab / 1-9", "FX: next effect / pick (last tab: Speed)"), ("o", "FX: effect on/off"),
-    ("O", "open a file or folder"), ("Space", "play / pause"), ("z / x", "previous / next track"),
-    ("< / >", "seek -5 s / +5 s"), ("R / S", "repeat mode / shuffle"), ("B", "theme background true/false"),
+    ("O", "open a file or folder"), ("w", "record the output to a WAV"), ("Space", "play / pause"), ("z / x", "previous / next track"),
+    ("< / >", "seek -5 s / +5 s"), ("X", "chop: jump back a beat"), ("R / S", "repeat mode / shuffle"), ("B", "theme background true/false"),
     ("v / V", "next / previous view"), ("g", "spectrum bar style"),
     ("c / C", "next / previous theme"), ("t", "spectrum tilt"), (", / .", "spectrum sensitivity"),
     ("( / )", "bottom panel shorter / taller"), ("{ / }", "faders narrower / wider"),
     ("n", "nerd mode (audio processes)"), ("m", "mute"), ("e", "export Equalizer APO text"),
     ("s", "save settings"), ("?", "this help"), ("q", "quit"),
-    ("mouse", "click/drag faders, wheel, drag panel borders"),
+    ("mouse", "faders, curve nodes (wheel: Q), borders"),
 ]
 
 
@@ -141,8 +145,8 @@ class App:
         self.tbar = []
         self.mode = "eq"
         self.spec = Spectrum(engine.rate, engine.nfft)
-        self.tilt = float(cfg.get("tilt", 3.0))
-        self.ceil = float(cfg.get("ceil", -10.0))
+        self.tilt = number(cfg, "tilt", 3.0)
+        self.ceil = min(max(number(cfg, "ceil", -10.0), -40.0), 0.0)
         self.lvl = np.zeros(0)
         self.disp = np.zeros(0)
         self.cap = np.zeros(0)
@@ -150,13 +154,16 @@ class App:
         self.bass_avg = 0.0
         self.rms_db = np.full(2, -90.0)
         self.pk_db = np.full(2, -90.0)
-        self.bottom_h = cfg.get("bottom_h")
-        self.bw = int(cfg.get("bw", 5))
-        self.fps = float(cfg.get("fps", 60))
+        self.bottom_h = int(number(cfg, "bottom_h", 0)) or None
+        self.bw = min(max(int(number(cfg, "bw", 5)), 4), 9)
+        self.fps = min(max(number(cfg, "fps", 60), 1.0), 240.0)
         self.fps_now = 0.0
         self.t = 0.0
         self.dt = 1 / 60.0
         self.show_help = False
+        self.help_top = 0
+        self.help_rows = 1
+        self.resp = None                      # response plot geometry, for dragging nodes
         self.menu = None                      # stack of [title, builder, index]
         self.menu_rect = (0, 0, 0, 0, 0)
         self.msg, self.msg_until = "", 0.0
@@ -167,7 +174,7 @@ class App:
         self.fmin = 30.0
         self.preset = "Custom"
         for name in PRESET_ORDER:
-            if preset_gains(name, eq.freqs) == list(eq.gains):
+            if not eq.is_custom() and preset_gains(name, eq.freqs) == list(eq.gains):
                 self.preset = name
         self.collector = collector
         self.nerd = NerdView(collector) if collector else None
@@ -317,6 +324,9 @@ class App:
             chips.append(("CLIP", self.c.warn))
         if e.muted:
             chips.append(("MUTE", self.c.warn))
+        rec = e.recording
+        if rec is not None:
+            chips.append((f"REC {format_time(rec.seconds)}", self.c.warn))
         n_on = sum(f.enabled for f in self.fx.fx)
         if n_on:
             chips.append((f"FX {n_on}" + (" off" if self.fx.bypass else ""), self.c.warn if self.fx.bypass else self.c.accent))
@@ -354,7 +364,7 @@ class App:
         right = ""
         if self.view == 0:
             f = eq.freqs[self.sel]
-            right = f"{visuals.STYLES[self.style]}  band {self.sel + 1}/{eq.nbands}: {fmt_freq(f)}Hz {eq.gains[self.sel]:+.1f}dB"
+            right = f"{visuals.STYLES[self.style]}  band {self.sel + 1}/{eq.nbands}: {self.short_freq(f)}Hz {eq.gains[self.sel]:+.1f}dB"
         self.box(y, x, h, w, f"{name} {tag}", right)
         iy, ix, ih, iw = y + 1, x + 1, h - 2, w - 2
         sw = 5 if self.view == 0 else 0
@@ -395,6 +405,12 @@ class App:
             px = min(max(xpos(min(max(freq, self.fmin), hi)), x0), x0 + bw - 1)
             self.put(y + 1, px, "▲", self.c.accent if i == self.sel else self.c.dim)
 
+    @staticmethod
+    def short_freq(f, width=6):
+        """1234.5 -> '1.23k'. Fits a fader column even when a band sits on an odd frequency."""
+        label = fmt_freq(float(f"{f:.3g}"))
+        return label if len(label) < width else fmt_freq(float(f"{f:.2g}"))
+
     # ---- EQ faders ---------------------------------------------------------------------------
     def draw_faders(self, y, x, h, w):
         eq, bw = self.eq, self.bw
@@ -425,13 +441,13 @@ class App:
                     self.put(ry, cx, "┃", fill)
             knob = self.c.accent if sel else (self.c.dim if off else fill)
             self.put(iy + 1 + t, cx - 1, "▐█▌", knob)
-            lab = fmt_freq(eq.freqs[i])
+            lab = self.short_freq(eq.freqs[i], bw)
             self.put(iy + ih - 1, cx - len(lab) // 2, lab, (self.c.accent | curses.A_REVERSE) if sel else self.c.dim)
 
     # ---- FX rack ------------------------------------------------------------------------------
     def draw_cup(self, ty, kx, fx, selected):
         """The SCREW knob: a styrofoam cup that fills as you slow the record down."""
-        lo, hi = 0.5, 1.25
+        lo = 0.5
         screw = fx.p["screw"]
         fill = 0.0 if screw >= 1.0 else min(max((1.0 - screw) / (1.0 - lo), 0.0), 1.0)
         cup, liquid, ridges, straw = (Canvas(5, 4) for _ in range(4))
@@ -465,7 +481,7 @@ class App:
         is_speed = fx is self.speed
         right = "RACK BYPASSED" if (self.fx.bypass and not is_speed) else f"{fx.name}: {'ON' if fx.enabled else 'off'}"
         self.box(y, x, h, w, "FX rack", right)
-        iy, ix, iw, ih = y + 1, x + 1, w - 2, h - 2
+        iy, ix, iw = y + 1, x + 1, w - 2
         self.tabs = []
         row, cur = 0, 0
         for i, f in enumerate(self.stages):
@@ -509,7 +525,10 @@ class App:
     # ---- response / meters ----------------------------------------------------------------------
     def draw_response(self, y, x, h, w):
         eq = self.eq
-        self.box(y, x, h, w, "Response", "bypass" if eq.bypass else f"preamp {eq.preamp:+.1f}dB")
+        i = self.sel
+        right = "bypass" if eq.bypass else f"preamp {eq.preamp:+.1f}dB"
+        detail = f"{self.short_freq(eq.freqs[i])}Hz Q{eq.qs[i]:.2f} {KIND_LABEL[eq.kinds[i]]}  {right}"
+        self.box(y, x, h, w, "Response", detail if len(detail) + 16 <= w else right)
         iy, ix, ih, iw = y + 1, x + 1, h - 2, w - 2
         sw = 4
         cw, ch = iw - sw, ih - 1
@@ -523,6 +542,7 @@ class App:
         yof = lambda d: (rng - np.clip(d, -rng, rng)) / (2 * rng) * dh  # noqa: E731
         ys = np.rint(yof(db)).astype(int)
         y0 = int(round(float(yof(0.0))))
+        self.resp = dict(y=iy, x=ix + sw, w=cw, h=ch, fmin=fmin, fmax=fmax, rng=rng)
         grid, sel, curve, up, dn = (Canvas(cw, ch) for _ in range(5))
         for d, step in ((0, 2), (6, 4), (-6, 4), (12, 8), (-12, 8)):
             grid.a[int(round(float(yof(d)))), ::step] = True
@@ -541,6 +561,9 @@ class App:
         blit(self.put, iy, ix + sw, [(grid, self.c.dim), (dn, self.c.fill_dn), (up, self.c.fill_up), (sel, self.c.accent), (curve, self.c.curve)])
         for d in (12, 6, 0, -6, -12):
             self.put(iy + min(int(yof(d)) // 4, ch - 1), ix, f"{d:+d}" if d else " 0", self.c.dim)
+        for i in [k for k in range(eq.nbands) if k != self.sel] + [self.sel]:         # the parametric nodes, grab one
+            ny, nx = self.node_cell(i)
+            self.put(ny, nx, "◉" if i == self.sel else "●", self.c.accent if i == self.sel else self.c.text)
         last = -1
         for freq in (50, 100, 200, 500, 1000, 2000, 5000, 10000):
             if freq > fmax:
@@ -572,15 +595,31 @@ class App:
                 self.put(row, bx + pk, "│", self.c.text | curses.A_BOLD)
             self.put(row, bx + bar_w + 1, f"{self.pk_db[k]:6.1f}", self.c.warn if self.pk_db[k] >= -0.1 else self.c.text)
 
+    def node_cell(self, i):
+        """Screen cell of band i's node on the response plot."""
+        r, eq = self.resp, self.eq
+        frac = math.log(max(eq.freqs[i], r["fmin"]) / r["fmin"]) / math.log(r["fmax"] / r["fmin"])
+        row = int((r["rng"] - eq.gains[i]) / (2 * r["rng"]) * r["h"])
+        return r["y"] + min(max(row, 0), r["h"] - 1), r["x"] + min(max(int(round(frac * (r["w"] - 1))), 0), r["w"] - 1)
+
     def draw_help(self):
-        w, h = 58, len(HELP) + 4
+        col = 60
+        cols = 2 if self.W >= 2 * col + 2 else 1
+        need = -(-len(HELP) // cols)
+        rows = max(min(need, self.H - 4), 1)
+        self.help_rows = rows
+        self.help_top = min(max(self.help_top, 0), need - rows)
+        w, h = cols * col, rows + 4
         y, x = max((self.H - h) // 2, 0), max((self.W - w) // 2, 0)
         for r in range(h):
             self.put(y + r, x, " " * w)
-        self.box(y, x, h, w, "DanEQ keys", "any key closes")
+        self.box(y, x, h, w, "DanEQ keys", "any key closes" if need == rows else "Up/Down scroll, any other key closes")
         for i, (k, d) in enumerate(HELP):
-            self.put(y + 2 + i, x + 3, k, self.c.accent)
-            self.put(y + 2 + i, x + 21, d, self.c.text)
+            c, r = divmod(i, need)
+            r -= self.help_top
+            if 0 <= r < rows:
+                self.put(y + 2 + r, x + c * col + 3, k, self.c.accent)
+                self.put(y + 2 + r, x + c * col + 20, d, self.c.text)
 
     # ---- dedication ------------------------------------------------------------------------
     def draw_rip(self):
@@ -612,6 +651,7 @@ class App:
         self.c.set_theme(name)
 
     def _set_preset(self, name):
+        self.eq.reset_shape()                 # a preset is the whole curve, not just the fader positions
         self.eq.set_gains(preset_gains(name, self.eq.freqs))
         self.preset = name
 
@@ -668,6 +708,8 @@ class App:
             ("Bypass EQ" if not self.eq.bypass else "Enable EQ", lambda: self._do(lambda: self.eq.set_bypass(not self.eq.bypass))),
             ("Save settings", lambda: self._do(lambda: (self.save(), self.flash("settings saved")))),
             ("Export Equalizer APO", lambda: self._do(self.export)),
+            ("Stop recording" if self.engine.recording else "Record the output to WAV", lambda: self._do(self.toggle_record)),
+            ("Bands back to standard spots", lambda: self._do(self.reset_shape)),
             ("Keyboard help", lambda: self._do(lambda: setattr(self, "show_help", True))),
             ("About", lambda: ("push", "About", self._about_lines)),
             ("Quit", lambda: "quit"),
@@ -973,10 +1015,44 @@ class App:
         self.preset = "Custom"
 
     def cycle_preset(self, step):
-        cur = PRESET_ORDER.index(self.preset) if self.preset in PRESET_ORDER else -1
-        name = PRESET_ORDER[(cur + step) % len(PRESET_ORDER)]
-        self.eq.set_gains(preset_gains(name, self.eq.freqs))
-        self.preset = name
+        n = len(PRESET_ORDER)
+        cur = PRESET_ORDER.index(self.preset) if self.preset in PRESET_ORDER else (-1 if step > 0 else 0)
+        self._set_preset(PRESET_ORDER[(cur + step) % n])
+
+    # ---- parametric controls ------------------------------------------------------------------
+    def show_band(self):
+        eq, i = self.eq, self.sel
+        self.preset = "Custom"
+        self.flash(f"band {i + 1}: {eq.freqs[i]:.4g} Hz  {eq.gains[i]:+.1f} dB  Q {eq.qs[i]:.2f}  {KIND_LABEL[eq.kinds[i]]}")
+
+    def move_freq(self, octaves):
+        self.eq.set_freq(self.sel, self.eq.freqs[self.sel] * 2.0 ** octaves)
+        self.show_band()
+
+    def scale_q(self, factor):
+        self.eq.set_q(self.sel, self.eq.qs[self.sel] * factor)
+        self.show_band()
+
+    def cycle_kind(self):
+        self.eq.set_kind(self.sel, KINDS[(KINDS.index(self.eq.kinds[self.sel]) + 1) % len(KINDS)])
+        self.show_band()
+
+    def reset_shape(self):
+        self.eq.reset_shape()
+        self.flash("all bands back to their standard frequency, Q and type")
+
+    # ---- recording -------------------------------------------------------------------------------
+    def toggle_record(self):
+        e = self.engine
+        try:
+            if e.recording is not None:
+                rec = e.stop_recording()
+                self.flash(f"saved {format_time(rec.seconds)} to {rec.path}", 6.0)
+            else:
+                path = Path.home() / "daneq-recordings" / time.strftime("daneq-%Y%m%d-%H%M%S.wav")
+                self.flash(f"recording to {e.start_recording(path)}   (w stops)", 5.0)
+        except OSError as exc:
+            self.flash(f"recording failed: {exc}", 5.0)
 
     def knob_nudge(self, direction, coarse=False):
         fx = self.stage()
@@ -1020,6 +1096,8 @@ class App:
         if self.drag == "v" and (moving or pressed):
             self.bw = min(max(int(round((mx - 1) / self.eq.nbands)), 4), 9)
             return
+        if self.on_mouse_response(mx, my, pressed, moving, wheel):
+            return
         if self.mode == "fx":
             for ty, kx, pitch, j in self.knobs:
                 if wheel and kx <= mx < kx + pitch and ty <= my <= ty + 3:
@@ -1055,10 +1133,41 @@ class App:
             self.set_band(band, round((GAIN_MAX - row / (nt - 1) * (GAIN_MAX - GAIN_MIN)) * 2) / 2)
             self.drag = "fader"
 
+    def on_mouse_response(self, mx, my, pressed, moving, wheel) -> bool:
+        """Drag a node on the curve: sideways is frequency, up and down is gain. The wheel changes Q."""
+        r, eq = self.resp, self.eq
+        if not r or not self.lay.get("right"):
+            return False
+        if isinstance(self.drag, dict):
+            if moving or pressed:
+                d = self.drag
+                eq.set_freq(d["band"], d["freq"] * (r["fmax"] / r["fmin"]) ** ((mx - d["x"]) / max(r["w"] - 1, 1)))
+                self.set_band(d["band"], round((d["gain"] - (my - d["y"]) * 2 * r["rng"] / r["h"]) * 2) / 2)
+                self.show_band()
+            return True
+        if not (r["x"] <= mx < r["x"] + r["w"] and r["y"] <= my < r["y"] + r["h"]):
+            return False
+        if wheel:
+            self.scale_q(1.12 ** wheel)
+            return True
+        if pressed:
+            cells = [self.node_cell(i) for i in range(eq.nbands)]
+            dist = [abs(cx - mx) + 2.5 * abs(cy - my) for cy, cx in cells]
+            i = min(range(eq.nbands), key=dist.__getitem__)
+            if dist[i] <= 5:
+                self.sel = i
+                self.drag = {"band": i, "x": mx, "y": my, "freq": eq.freqs[i], "gain": eq.gains[i]}
+            return True
+        return False
+
     def on_key(self, k) -> bool:
         n = self.eq.nbands
         if self.show_help:
-            self.show_help = False
+            step = {curses.KEY_UP: -1, curses.KEY_DOWN: 1, curses.KEY_PPAGE: -self.help_rows, curses.KEY_NPAGE: self.help_rows}.get(k)
+            if step is None:
+                self.show_help, self.help_top = False, 0
+            else:
+                self.help_top += step
             return True
         if self.browser:
             return self.browser_key(k)
@@ -1101,6 +1210,8 @@ class App:
                 pl.seek_rel(-5)
             elif k == ord(">"):
                 pl.seek_rel(5)
+            elif k == ord("X"):
+                pl.chop()
             elif k == ord("R"):
                 self.flash(f"repeat: {pl.cycle_repeat()}")
             elif k == ord("S"):
@@ -1146,6 +1257,9 @@ class App:
         if k == ord("m"):
             self.engine.muted = not self.engine.muted
             return True
+        if k == ord("w"):
+            self.toggle_record()
+            return True
         if k == ord("s"):
             self.save()
             self.flash("settings saved")
@@ -1170,6 +1284,19 @@ class App:
             return True
         if self.nerd_on:
             return True
+        if k in (ord("-"), ord("="), ord("_"), ord("+")):
+            self.move_freq((1 if k in (ord("="), ord("+")) else -1) * (1 / 3 if k in (ord("_"), ord("+")) else 1 / 12))
+            return True
+        if k in (ord(";"), ord("'")):
+            self.scale_q(1.12 if k == ord("'") else 1 / 1.12)
+            return True
+        if k == ord("y"):
+            self.cycle_kind()
+            return True
+        if k == ord("\\"):
+            self.eq.reset_shape(self.sel)
+            self.show_band()
+            return True
         if self.mode == "fx":
             return self.on_key_fx(k)
         if k in (curses.KEY_LEFT, ord("h")):
@@ -1191,6 +1318,7 @@ class App:
         elif k == ord("0"):
             self.set_band(self.sel, 0.0)
         elif k == ord("r"):
+            self.eq.reset_shape()
             self.eq.set_gains([0.0] * n)
             self.eq.set_preamp(0.0)
             self.preset = "Flat"
@@ -1238,9 +1366,14 @@ class App:
 
     # ---- persistence ---------------------------------------------------------------------------------
     def state(self) -> dict:
-        gains = dict(self.cfg.get("gains", {}))
-        gains[str(self.eq.nbands)] = list(self.eq.gains)
-        st = {**self.cfg, "bands": self.eq.nbands, "gains": gains, "preamp": self.eq.preamp,
+        nb = str(self.eq.nbands)
+        saved = [self.cfg.get(key) for key in ("gains", "shape")]
+        gains, shape = (dict(v) if isinstance(v, dict) else {} for v in saved)
+        gains[nb] = list(self.eq.gains)
+        shape.pop(nb, None)
+        if self.eq.is_custom():
+            shape[nb] = self.eq.shape()
+        st = {**self.cfg, "bands": self.eq.nbands, "gains": gains, "shape": shape, "preamp": self.eq.preamp,
               "tilt": self.tilt, "ceil": self.ceil, "theme": self.c.theme,
               "view": self.view_names[self.view], "style": visuals.STYLES[self.style],
               "bw": self.bw, "fx": self.fx.state(), "theme_background": self.c.use_bg,
@@ -1274,6 +1407,9 @@ class App:
         while True:
             if self.engine.error or self.engine.finished:
                 return
+            if self.engine.rec_error:
+                self.flash(self.engine.rec_error, 8.0)
+                self.engine.rec_error = ""
             now = time.monotonic()
             self.dt = min(max(now - last, 0.001), 0.1)
             last = now
@@ -1292,13 +1428,16 @@ class App:
                 k = self.scr.getch()
 
 
-def run(engine, eq, fx, cfg, info, mouse=True, collector=None, speed=None):
+def run(engine, eq, fx, cfg, info, mouse=True, collector=None, speed=None, notice=""):
     """Runs the TUI, returns the final state dict to persist."""
     os.environ.setdefault("ESCDELAY", "25")
+    warnings.simplefilter("ignore")           # a warning printed to the terminal would scribble over the interface
     out = {}
 
     def main(scr):
         app = App(scr, engine, eq, fx, cfg, info, mouse, collector, speed)
+        if notice:
+            app.flash(notice, 7.0)
         try:
             app.run()
         finally:

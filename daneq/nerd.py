@@ -187,7 +187,7 @@ def alsa_running() -> List[Dict[str, str]]:
 
 def run(*args: str) -> str:
     try:
-        r = subprocess.run(list(args), capture_output=True, text=True, timeout=4)
+        r = subprocess.run(list(args), capture_output=True, text=True, timeout=4, env={**os.environ, "LC_ALL": "C"})
         return r.stdout if r.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):
         return ""

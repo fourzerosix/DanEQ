@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.0
+- **The web deck**: DanEQ in a browser tab at https://fourzerosix.github.io/DanEQ/, with the parametric EQ, all eleven effects, pitch, tempo and
+  SCREW, 17 views, 32 themes, a shelf of public domain recordings, your own files, recording, and links that carry a whole setup. The signal
+  path is a port of this package, and the tests compare the two sample by sample
+- **Parametric EQ**: every band has its own frequency, Q and type (`-` `=` `;` `'` `y` `\`), and the dots on the response curve can be dragged
+- `--import FILE` reads Equalizer APO text: curves from the web deck, AutoEq's ParametricEQ.txt, or `--export` on another machine
+- Record the output to a WAV with `w` or `--record FILE`
+- `X` chops: it jumps back a beat, for that chopped and screwed feel
+- Two new views, Skyline (the city from the logo) and Shoreline (after the photo of Pops and Dan), and two themes, `emerald` and `shoreline`
+- Eight real recordings in the clip library: Bessie Smith and Louis Armstrong, Rhapsody in Blue, King Oliver, US Air Force bands, Satie
+- New art: a slim header, an icon, a social card and three prints made from family photos
+- Fix: faders, presets and bypass no longer click; changes crossfade over one block. Pause, play and seek fade too
+- Fix: a playlist whose first track cannot be read skips it instead of sitting there silent
+- Fix: one missing file in a playlist no longer stops the whole playlist; names with an equals sign, `.pls` files and UTF-8 marks are read correctly
+- Fix: `--once` could play forever when a repeat mode was saved from an earlier session
+- Fix: on systems that are not in English, `pactl` output was translated and the default output was not found
+- Fix: a crash at startup when SSH forwards a locale that the machine does not have, and with damaged settings or `clips.json` files
+- Fix: the help screen was cut off on short terminals; it now uses two columns or scrolls
+- Fix: the vectorscope printed warnings over the interface when one channel was silent; one broken sample no longer mutes the EQ for good
+- CI and release checks run on Intel Mac runners, because GitHub is often out of arm64 ones
+- Fix: a folder that has the same name as a clip no longer hides the clip
+
 ## 0.4.6
 - Fix theme background painting in the curses TUI.
 - Fix theme background rendering on macOS and limited-color curses terminals.

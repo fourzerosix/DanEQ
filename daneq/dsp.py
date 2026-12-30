@@ -1,9 +1,10 @@
-"""DanEQ DSP core: RBJ biquad equalizer and spectrum analyzer."""
+"""DanEQ DSP core: RBJ biquad parametric equalizer and spectrum analyzer."""
 from __future__ import annotations
 
 import math
+import re
 import threading
-from typing import List, Sequence
+from typing import List, Optional, Sequence
 
 import numpy as np
 from scipy import signal
@@ -77,19 +78,22 @@ def biquad(kind: str, f0: float, gain_db: float, q: float, fs: float) -> List[fl
     return [b0 / a0, b1 / a0, b2 / a0, 1.0, a1 / a0, a2 / a0]
 
 
+FREQ_MIN, FREQ_MAX = 20.0, 20000.0
+Q_MIN, Q_MAX = 0.2, 12.0
+SHELF_Q = 0.707
+KINDS = ["peak", "lowshelf", "highshelf"]
+
+
 class Equalizer:
-    """Graphic-style EQ: fixed center frequencies, adjustable gains."""
+    """Fully parametric EQ that starts out as a graphic one: every band has a gain, a frequency, a Q and a type."""
 
     def __init__(self, nbands: int = 10, rate: int = 48000, channels: int = 2):
         if nbands not in LAYOUTS:
             raise ValueError(f"bands must be one of {sorted(LAYOUTS)}")
-        lay = LAYOUTS[nbands]
         self.nbands = nbands
         self.rate = rate
         self.channels = channels
-        self.freqs = [float(f) for f in lay["freqs"]]
-        self.q = float(lay["q"])
-        self.kinds = ["lowshelf"] + ["peak"] * (nbands - 2) + ["highshelf"]
+        self.freqs, self.qs, self.kinds = self.default_shape(nbands)
         self.gains = [0.0] * nbands
         self.preamp = 0.0
         self.bypass = False
@@ -98,23 +102,77 @@ class Equalizer:
         self._sos = None
         self._pre = 1.0
         self._dirty = True
+        self._live = None                 # (sos, preamp, bypass) the last block ended with
+
+    @staticmethod
+    def default_shape(nbands: int):
+        lay = LAYOUTS[nbands]
+        kinds = ["lowshelf"] + ["peak"] * (nbands - 2) + ["highshelf"]
+        return ([float(f) for f in lay["freqs"]], [float(lay["q"]) if k == "peak" else SHELF_Q for k in kinds], kinds)
 
     # ---- parameter access -------------------------------------------------
     def set_gain(self, i: int, db: float) -> None:
-        db = max(GAIN_MIN, min(GAIN_MAX, float(db)))
         with self._lock:
-            self.gains[i] = db
+            self.gains[i] = _clamp(db, GAIN_MIN, GAIN_MAX, self.gains[i])
             self._dirty = True
 
     def set_gains(self, gains: Sequence[float]) -> None:
         with self._lock:
             for i, g in enumerate(list(gains)[: self.nbands]):
-                self.gains[i] = max(GAIN_MIN, min(GAIN_MAX, float(g)))
+                self.gains[i] = _clamp(g, GAIN_MIN, GAIN_MAX, self.gains[i])
             self._dirty = True
+
+    def set_freq(self, i: int, hz: float) -> None:
+        with self._lock:
+            self.freqs[i] = _clamp(hz, FREQ_MIN, min(FREQ_MAX, 0.45 * self.rate), self.freqs[i])
+            self._dirty = True
+
+    def set_q(self, i: int, q: float) -> None:
+        with self._lock:
+            self.qs[i] = _clamp(q, Q_MIN, Q_MAX, self.qs[i])
+            self._dirty = True
+
+    def set_kind(self, i: int, kind: str) -> None:
+        if kind not in KINDS:
+            raise ValueError(f"band type must be one of {KINDS}")
+        with self._lock:
+            if (kind == "peak") != (self.kinds[i] == "peak"):       # a shelf and a bell want different Q
+                self.qs[i] = float(LAYOUTS[self.nbands]["q"]) if kind == "peak" else SHELF_Q
+            self.kinds[i] = kind
+            self._dirty = True
+
+    def reset_shape(self, i: Optional[int] = None) -> None:
+        """Put one band (or all of them) back on its standard frequency, Q and type. Gains stay."""
+        freqs, qs, kinds = self.default_shape(self.nbands)
+        with self._lock:
+            for k in range(self.nbands) if i is None else [i]:
+                self.freqs[k], self.qs[k], self.kinds[k] = freqs[k], qs[k], kinds[k]
+            self._dirty = True
+
+    def is_custom(self, i: Optional[int] = None) -> bool:
+        """True when a band (or any band) has been moved off the standard layout."""
+        freqs, qs, kinds = self.default_shape(self.nbands)
+        ids = range(self.nbands) if i is None else [i]
+        return any((self.freqs[k], self.qs[k], self.kinds[k]) != (freqs[k], qs[k], kinds[k]) for k in ids)
+
+    def shape(self) -> dict:
+        return {"freqs": list(self.freqs), "qs": list(self.qs), "kinds": list(self.kinds)}
+
+    def load_shape(self, st) -> None:
+        """Restores shape() output. Anything malformed is ignored, so a hand-edited config cannot break startup."""
+        if not isinstance(st, dict):
+            return
+        for key, fn in (("kinds", self.set_kind), ("freqs", self.set_freq), ("qs", self.set_q)):
+            vals = st.get(key)
+            for i, v in enumerate(vals[: self.nbands] if isinstance(vals, list) else []):
+                try:
+                    fn(i, v)
+                except (TypeError, ValueError):
+                    pass
 
     def set_preamp(self, db: float) -> None:
         with self._lock:
-            self.preamp = max(-24.0, min(12.0, float(db)))
+            self.preamp = _clamp(db, -24.0, 12.0, self.preamp)
             self._dirty = True
 
     def set_bypass(self, flag: bool) -> None:
@@ -125,8 +183,9 @@ class Equalizer:
         """Set the preamp so the combined response never exceeds 0 dB."""
         with self._lock:
             self._ensure()
-            sos = self._sos
-        freqs = np.geomspace(20.0, min(20000.0, self.rate * 0.45), 512)
+            sos, centers = self._sos, list(self.freqs)
+        # include the band centers: a narrow peak can hide between the points of an even grid
+        freqs = np.unique(np.concatenate((np.geomspace(20.0, min(20000.0, self.rate * 0.45), 512), centers)))
         _, h = signal.sosfreqz(sos, worN=2.0 * np.pi * freqs / self.rate)
         peak = float(20.0 * np.log10(np.abs(h).max()))
         self.set_preamp(-math.ceil(max(peak, 0.0) * 2.0) / 2.0 + 0.0)
@@ -135,24 +194,30 @@ class Equalizer:
     # ---- internals --------------------------------------------------------
     def _ensure(self) -> None:
         if self._dirty:
-            rows = []
-            for kind, f, g in zip(self.kinds, self.freqs, self.gains):
-                q = self.q if kind == "peak" else 0.707
-                rows.append(biquad(kind, f, g, q, self.rate))
-            self._sos = np.array(rows, dtype=np.float64)
+            self._sos = np.array([biquad(k, f, g, q, self.rate) for k, f, g, q in
+                                  zip(self.kinds, self.freqs, self.gains, self.qs)], dtype=np.float64)
             self._pre = 10.0 ** (self.preamp / 20.0)
             self._dirty = False
 
     # ---- processing -------------------------------------------------------
+    def _run(self, x, sos, pre):
+        return signal.sosfilt(sos, x.astype(np.float64) * pre, axis=0, zi=self._zi)
+
     def process(self, x: np.ndarray) -> np.ndarray:
-        """Filter a float32 block shaped (frames, channels)."""
+        """Filter a float32 block shaped (frames, channels). Setting changes crossfade over the block, so they never click."""
         with self._lock:
             self._ensure()
-            sos, pre, bypass = self._sos, self._pre, self.bypass
-        if bypass:
-            return x
-        y, self._zi = signal.sosfilt(sos, x.astype(np.float64) * pre, axis=0, zi=self._zi)
-        return y.astype(np.float32)
+            now = (self._sos, self._pre, self.bypass)
+        old, self._live = self._live or now, now
+        y, zi = self._run(x, now[0], now[1])                    # keeps running in bypass, so A/B switching is seamless
+        out = x if now[2] else y
+        if old[0] is not now[0] or old[2] != now[2]:
+            prev = x if old[2] else self._run(x, old[0], old[1])[0]
+            w = np.linspace(0.0, 1.0, len(x), endpoint=False)[:, None]
+            out = prev * (1.0 - w) + out * w
+        # one NaN from a broken stream must not silence the filters for good
+        self._zi = zi if np.isfinite(zi).all() else np.zeros_like(zi)
+        return out if out is x else np.nan_to_num(out).astype(np.float32)
 
     def response_db(self, freqs: Sequence[float]) -> np.ndarray:
         """Exact magnitude response (dB) of what process() applies right now."""
@@ -167,14 +232,73 @@ class Equalizer:
         return 20.0 * np.log10(np.maximum(np.abs(h), 1e-9)) + preamp
 
 
+def _clamp(v, lo: float, hi: float, fallback: float) -> float:
+    v = float(v)
+    return fallback if v != v else max(lo, min(hi, v))
+
+
+# ---- Equalizer APO text ---------------------------------------------------------------------------
+_APO_TAG = {"lowshelf": "LSC", "peak": "PK", "highshelf": "HSC"}
+_APO_KIND = {"LS": "lowshelf", "LSC": "lowshelf", "LSQ": "lowshelf", "PK": "peak", "PEQ": "peak", "MODAL": "peak",
+             "HS": "highshelf", "HSC": "highshelf", "HSQ": "highshelf"}
+
+
 def to_apo(eq: "Equalizer") -> str:
     """Equalizer APO / EasyEffects style text. Shelf Q conventions differ slightly."""
-    tag = {"lowshelf": "LSC", "peak": "PK", "highshelf": "HSC"}
     out = [f"Preamp: {eq.preamp:.1f} dB"]
-    for i, (kind, f, g) in enumerate(zip(eq.kinds, eq.freqs, eq.gains), 1):
-        q = eq.q if kind == "peak" else 0.707
-        out.append(f"Filter {i}: ON {tag[kind]} Fc {f:g} Hz Gain {g:.1f} dB Q {q:.3f}")
+    for i, (kind, f, g, q) in enumerate(zip(eq.kinds, eq.freqs, eq.gains, eq.qs), 1):
+        out.append(f"Filter {i}: ON {_APO_TAG[kind]} Fc {f:g} Hz Gain {g:.1f} dB Q {q:.3f}")
     return "\n".join(out) + "\n"
+
+
+def parse_apo(text: str) -> dict:
+    """Reads Equalizer APO parametric text, such as DanEQ's own export or an AutoEq ParametricEQ.txt.
+
+    Returns {"preamp": dB, "bands": [(kind, freq, gain, q), ...], "skipped": n}. Raises ValueError when nothing usable is in there.
+    """
+    num = r"([-+]?\d+(?:[.,]\d+)?)"
+    pre, bands, skipped = 0.0, [], 0
+    for line in text.lstrip("\ufeff").splitlines():
+        line = line.strip()
+        m = re.match(rf"preamp\s*:\s*{num}\s*dB", line, re.I)
+        if m:
+            pre = float(m[1].replace(",", "."))
+            continue
+        m = re.match(r"filter\s*\d*\s*:\s*(on|off)\s+([a-z]+)\b(.*)", line, re.I)
+        if not m or m[1].lower() == "off":
+            continue
+        kind, rest = _APO_KIND.get(m[2].upper()), m[3]
+        fc, gain, q = (re.search(rf"\b{name}\s+{num}", rest, re.I) for name in ("Fc", "Gain", "Q"))
+        if kind is None or not fc or not gain:
+            skipped += 1
+            continue
+        val = lambda g: float(g[1].replace(",", "."))  # noqa: E731
+        bands.append((kind, val(fc), val(gain), val(q) if q else (1.41 if kind == "peak" else SHELF_Q)))
+    if not bands:
+        raise ValueError("no usable filters found (expected lines like 'Filter 1: ON PK Fc 1000 Hz Gain 3.0 dB Q 1.41')")
+    return {"preamp": pre, "bands": bands, "skipped": skipped}
+
+
+def layout_for(count: int) -> int:
+    """Smallest layout that holds `count` bands (the largest one when none does)."""
+    return next((n for n in sorted(LAYOUTS) if n >= count), max(LAYOUTS))
+
+
+def apply_apo(eq: "Equalizer", parsed: dict) -> int:
+    """Loads parse_apo() output into eq and returns how many filters did not fit. Unused bands go flat."""
+    bands = parsed["bands"]
+    if len(bands) > eq.nbands:                                  # keep the ones that do the most
+        keep = sorted(sorted(range(len(bands)), key=lambda k: -abs(bands[k][2]))[: eq.nbands])
+        bands = [bands[k] for k in keep]
+    eq.reset_shape()
+    eq.set_gains([0.0] * eq.nbands)
+    for i, (kind, f, g, q) in enumerate(bands):
+        eq.set_kind(i, kind)
+        eq.set_freq(i, f)
+        eq.set_gain(i, g)
+        eq.set_q(i, q)
+    eq.set_preamp(parsed["preamp"])
+    return len(parsed["bands"]) - len(bands)
 
 
 class Spectrum:

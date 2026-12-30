@@ -15,7 +15,7 @@ Publishing a GitHub Release does everything:
    *pending publisher*: project `daneq`, owner `fourzerosix`, repository `DanEQ`, workflow `python-publish.yml`,
    environment `pypi`.
 2. **GitHub environment**: repo Settings > Environments > New environment named `pypi`. Leave "Deployment branches and tags" on *No restriction* (or add a tag rule `v*`), because release runs come from a tag.
-3. **GitHub Pages**: repo Settings > Pages > Build and deployment > Source: **GitHub Actions**. Then Settings > Environments > `github-pages` > Deployment branches and tags > add a **tag** rule `v*` (the default only allows `main`, which blocks release-triggered deploys).
+3. **GitHub Pages**: repo Settings > Pages > Build and deployment > Source: **GitHub Actions**. Then Settings > Environments > `github-pages` > Deployment branches and tags: keep the **branch** rule `main` (site updates on push) and add a **tag** rule `v*` (release-triggered deploys). Both are needed.
 4. **Docker Hub** (optional but matches your other projects): create an access token at
    https://hub.docker.com/settings/security, then in the repo Settings > Secrets and variables > Actions add
    `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`. Without them only GHCR is published.
@@ -45,6 +45,8 @@ version number (for example 0.4.2).
 | "Tag vX does not match version" | Bump `daneq/__init__.py`, push, delete the release and tag, create them again |
 | Docker Hub login fails | Re-create the token; the username is your Docker Hub login, not your email |
 | Pages: "Get Pages site failed" or 404 | Settings > Pages > Source must be "GitHub Actions" |
+| Pages: "Branch main is not allowed to deploy to github-pages" | Add a branch rule `main` in the same place |
+| CI: "The job was not acquired by Runner of type hosted" | GitHub ran out of macOS machines. Re-run the failed jobs; the workflows use `macos-15-intel` because the arm64 pool is often empty |
 | Pages: "Tag vX is not allowed to deploy to github-pages" | Add a tag rule `v*` under Settings > Environments > github-pages |
 | The macOS test job fails | The release is blocked on purpose; fix the test, bump the version, release again |
 | Need the logs | `gh run list --limit 5` then `gh run view RUN_ID --log-failed` |

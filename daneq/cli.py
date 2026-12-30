@@ -10,7 +10,7 @@ import sys
 import numpy as np
 
 from . import __version__, audio, config, sounds
-from .dsp import LAYOUTS, PRESET_ORDER, Equalizer, preset_gains, to_apo
+from .dsp import LAYOUTS, PRESET_ORDER, Equalizer, apply_apo, layout_for, parse_apo, preset_gains, to_apo
 from .effects import ORDER, FxRack, SpeedControl
 from .player import SourceSwitch, scan
 from .themes import THEME_ORDER
@@ -18,7 +18,7 @@ from .themes import THEME_ORDER
 BLOCK = 1024
 SHORTCUTS = sorted(set(sounds.ALL) - {"music"}) + ["music"]
 VIEW_NAMES = ["spectrum", "waterfall", "scope", "vectorscope", "radial", "vinyl", "reel-to-reel",
-              "fire", "starfield", "ripples", "matrix", "tunnel", "plasma", "aurora", "vu-meters"]
+              "fire", "starfield", "ripples", "matrix", "tunnel", "plasma", "aurora", "vu-meters", "skyline", "shoreline"]
 STYLE_NAMES = ["braille", "line", "mirror", "dots", "blocks", "ascii"]
 
 
@@ -59,6 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
     io.add_argument("--no-output", action="store_true", help="do not play audio, just process and visualize")
     io.add_argument("--sink", metavar="NAME", help="output sink (default: current default sink)")
     io.add_argument("--capture", metavar="SOURCE", help="capture from this source instead of the virtual sink")
+    io.add_argument("--record", metavar="FILE", help="record the processed output to this WAV file from the start")
     io.add_argument("--rate", type=int, default=48000, help="sample rate (default 48000)")
     io.add_argument("--latency", type=int, default=30, metavar="MS", help="stream latency in ms (default 30)")
     io.add_argument("--loop", action="store_true", help="same as --repeat all")
@@ -74,6 +75,8 @@ def build_parser() -> argparse.ArgumentParser:
     ui = p.add_argument_group("interface")
     ui.add_argument("--bands", type=int, choices=sorted(LAYOUTS), help="number of EQ bands (default 10)")
     ui.add_argument("--preset", choices=PRESET_ORDER, help="start with this EQ preset")
+    ui.add_argument("--import", dest="import_apo", metavar="FILE",
+                    help="load a curve from Equalizer APO text (the web deck's export, AutoEq's ParametricEQ.txt, ...)")
     ui.add_argument("--theme", choices=THEME_ORDER, help="color theme")
     ui.add_argument("--view", choices=VIEW_NAMES, help="start in this view")
     ui.add_argument("--style", choices=STYLE_NAMES, help="spectrum bar style")
@@ -151,8 +154,42 @@ def _die(msg: str) -> int:
     return 1
 
 
+def _saved_eq(cfg: dict, nb, rate: int) -> Equalizer:
+    """An equalizer with the saved curve for this layout. Damaged settings are skipped, never fatal."""
+    nb = nb or int(config.number(cfg, "bands", 10))
+    eq = Equalizer(nb if nb in LAYOUTS else 10, rate, 2)
+    for key, load in (("shape", eq.load_shape), ("gains", eq.set_gains)):
+        table = cfg.get(key)
+        saved = table.get(str(eq.nbands)) if isinstance(table, dict) else None
+        if saved:
+            try:
+                load(saved)
+            except (TypeError, ValueError):
+                pass
+    eq.set_preamp(config.number(cfg, "preamp", 0.0))
+    return eq
+
+
+def _apply_preset(eq: Equalizer, name: str) -> None:
+    eq.reset_shape()
+    eq.set_gains(preset_gains(name, eq.freqs))
+
+
 def main(argv=None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    for flag, val, lo, hi in (("--rate", args.rate, 8000, 192000), ("--latency", args.latency, 1, 5000), ("--fps", args.fps or 60, 1, 240),
+                              ("--carrier", args.carrier, 20, 20000)):
+        if not lo <= val <= hi:
+            parser.error(f"{flag} must be between {lo} and {hi}")
+    curve = None
+    if args.import_apo:
+        try:
+            with open(os.path.expanduser(args.import_apo), encoding="utf-8", errors="replace") as f:
+                curve = parse_apo(f.read())
+        except (OSError, ValueError) as exc:
+            return _die(f"cannot import {args.import_apo}: {exc}")
+        args.bands = args.bands or layout_for(len(curve["bands"]))
     if args.selftest:
         return selftest()
     if args.list_presets:
@@ -167,14 +204,11 @@ def main(argv=None) -> int:
         print(clips.describe())
         return 0
     if args.export:
-        cfg = config.load()
-        nb = args.bands or int(cfg.get("bands", 10))
-        eq = Equalizer(nb if nb in LAYOUTS else 10, args.rate, 2)
-        if cfg.get("gains", {}).get(str(eq.nbands)):
-            eq.set_gains(cfg["gains"][str(eq.nbands)])
-        eq.set_preamp(float(cfg.get("preamp", 0.0)))
+        eq = _saved_eq(config.load(), args.bands, args.rate)
         if args.preset:
-            eq.set_gains(preset_gains(args.preset, eq.freqs))
+            _apply_preset(eq, args.preset)
+        if curve:
+            apply_apo(eq, curve)
         print(to_apo(eq), end="")
         return 0
     if args.list_devices:
@@ -195,16 +229,19 @@ def main(argv=None) -> int:
             return _die(str(exc))
         return 0
 
-    locale.setlocale(locale.LC_ALL, "")
+    for name in ("", "C.UTF-8", "en_US.UTF-8"):         # ssh often forwards a LANG that this machine does not have
+        try:
+            locale.setlocale(locale.LC_ALL, name)
+            break
+        except locale.Error:
+            continue
     if "utf" not in (locale.getpreferredencoding(False) or "").lower():
         print("daneq: warning: terminal is not UTF-8; try LANG=en_US.UTF-8", file=sys.stderr)
     if not sys.stdout.isatty():
         return _die("needs an interactive terminal (try --selftest for a headless check)")
 
     cfg = config.load()
-    nb = args.bands or int(cfg.get("bands", 10))
-    if nb not in LAYOUTS:
-        nb = 10
+    notice = ""
     rate, mode = args.rate, "system"
     vsink = source = sink = collector = None
     raw_paths = list(args.files)
@@ -217,9 +254,12 @@ def main(argv=None) -> int:
     playlist = scan(raw_paths, args.recursive) if raw_paths else []
     if raw_paths and not playlist:
         return _die("no audio files found in: " + ", ".join(raw_paths))
-    for pth in playlist:
-        if not os.path.exists(pth):
-            return _die(f"file not found: {pth}")
+    missing = [pth for pth in playlist if not os.path.exists(pth)]
+    if missing:
+        playlist = [pth for pth in playlist if pth not in set(missing)]
+        if not playlist:
+            return _die("file not found: " + ", ".join(missing[:5]))
+        notice = f"skipped {len(missing)} missing file(s), first: {os.path.basename(missing[0])}"
     live = not (playlist or args.demo)
     if args.transparent:
         cfg["theme_background"] = False
@@ -248,7 +288,8 @@ def main(argv=None) -> int:
                 speed.enabled = True
         if playlist:
             mode = os.path.basename(playlist[0]) if len(playlist) == 1 else f"{len(playlist)} tracks"
-            repeat = args.repeat or ("all" if args.loop else cfg.get("repeat", "off"))
+            # --once means "quit at the end", so a repeat mode saved from last time must not keep it going forever
+            repeat = args.repeat or ("all" if args.loop else "off" if args.once else cfg.get("repeat", "off"))
             shuffle = args.shuffle or bool(cfg.get("shuffle", False))
             source = SourceSwitch(None, rate, BLOCK, speed, once=args.once)
             source.start_player(playlist, 0, repeat=repeat, shuffle=shuffle)
@@ -266,13 +307,14 @@ def main(argv=None) -> int:
             if mac_in is None:
                 return _die("no loopback capture device found.\n" + audio.mac_help())
             rate = mac_in[4]
-        eq = Equalizer(nb, rate, 2)
-        saved = cfg.get("gains", {}).get(str(nb))
-        if saved:
-            eq.set_gains(saved)
-        eq.set_preamp(float(cfg.get("preamp", 0.0)))
+        eq = _saved_eq(cfg, args.bands, rate)
         if args.preset:
-            eq.set_gains(preset_gains(args.preset, eq.freqs))
+            _apply_preset(eq, args.preset)
+        if curve:
+            left = apply_apo(eq, curve)
+            notice = f"imported {len(curve['bands']) - left} bands from {os.path.basename(args.import_apo)}"
+            if left or curve["skipped"]:
+                notice += f" ({left + curve['skipped']} filter(s) did not fit)"
         fx = FxRack(rate)
         if isinstance(cfg.get("fx"), dict):
             fx.load(cfg["fx"])
@@ -337,16 +379,24 @@ def main(argv=None) -> int:
         if not isinstance(source, SourceSwitch):
             source = SourceSwitch(source, rate, BLOCK, speed)
         engine = Engine(eq, source, sink, rate, BLOCK, latency_ms=lat, fx=fx)
+        if args.record:
+            try:
+                engine.start_recording(args.record)
+            except OSError as exc:
+                return _die(f"cannot record to {args.record}: {exc}")
         engine.start()
         try:
-            state = ui.run(engine, eq, fx, cfg, info, mouse=not args.no_mouse, collector=collector, speed=speed)
+            state = ui.run(engine, eq, fx, cfg, info, mouse=not args.no_mouse, collector=collector, speed=speed, notice=notice)
         finally:
             engine.stop()
+            engine.stop_recording()               # writes the final WAV header, also on SIGTERM
             collector.stop()
         if state:
             config.save(state)
         if engine.error:
             return _die(str(engine.error))
+        if source.player is not None and source.player.message:
+            print(f"daneq: {source.player.message}", file=sys.stderr)
         return 0
     except audio.AudioError as exc:
         return _die(str(exc))

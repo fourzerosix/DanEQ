@@ -47,6 +47,7 @@ def test_preamp_and_bypass():
     assert abs(gain_db(eq, 1000) + 6.0) < 0.05
     eq.set_bypass(True)
     x = tone(1000)
+    eq.process(x)                                   # the switch itself is a crossfade
     assert np.array_equal(eq.process(x), x)
 
 

@@ -1,6 +1,7 @@
 """Audio plumbing built on pactl/parec/pacat (works on PulseAudio and PipeWire-Pulse)."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -24,7 +25,8 @@ def have_pulse_tools() -> bool:
 
 def pactl(*args: str) -> str:
     try:
-        r = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=10)
+        # LC_ALL=C: `pactl info` is translated ("Standard-Ziel:"), and this parses the English labels
+        r = subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=10, env={**os.environ, "LC_ALL": "C"})
     except FileNotFoundError:
         raise AudioError("pactl not found (install pulseaudio-utils / pipewire-pulse)")
     except subprocess.TimeoutExpired:

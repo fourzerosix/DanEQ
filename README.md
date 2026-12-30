@@ -1,18 +1,21 @@
-![DanEQ](https://raw.githubusercontent.com/fourzerosix/DanEQ/main/assets/images/daneq-logo-full.jpg)
-
----
+![DanEQ](https://raw.githubusercontent.com/fourzerosix/DanEQ/main/assets/images/daneq-header.jpg)
 
 # DanEQ
 
-[![CI](https://github.com/fourzerosix/DanEQ/actions/workflows/ci.yml/badge.svg)](https://github.com/fourzerosix/DanEQ/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/daneq)](https://pypi.org/project/daneq/)
-[![Docker](https://img.shields.io/docker/v/fourzerosix/daneq?sort=semver&label=docker)](https://hub.docker.com/r/fourzerosix/daneq)
-[![Docs](https://img.shields.io/badge/docs-github%20pages-blue)](https://fourzerosix.github.io/DanEQ/)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/fourzerosix/DanEQ/ci.yml?branch=main&label=ci&logo=githubactions&logoColor=white)](https://github.com/fourzerosix/DanEQ/actions/workflows/ci.yml)
+[![Pages](https://img.shields.io/github/actions/workflow/status/fourzerosix/DanEQ/static.yml?branch=main&label=pages&logo=github&logoColor=white)](https://fourzerosix.github.io/DanEQ/)
+[![Docker](https://img.shields.io/docker/v/fourzerosix/daneq?sort=semver&label=docker&logo=docker&logoColor=white&color=blue)](https://hub.docker.com/r/fourzerosix/daneq)
+[![PyPI](https://img.shields.io/pypi/v/daneq?label=pypi&logo=pypi&logoColor=white&color=blue)](https://pypi.org/project/daneq/)
+[![OS](https://img.shields.io/badge/os-linux%20%7C%20macOS-blue?logo=linux&logoColor=white)](https://github.com/fourzerosix/DanEQ#platform-support)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue?logo=gnu&logoColor=white)](https://github.com/fourzerosix/DanEQ/blob/main/LICENSE)
+
+**[Play with it in your browser](https://fourzerosix.github.io/DanEQ/)**: same filters, same effects, same SCREW cup, and a shelf of public domain records to run through them.
 
 A btop-style terminal **equalizer, effects rack and audio visualizer** for Linux and macOS.
 It does not just draw pretty bars: it sits in the audio path, so the faders you move change what you hear,
 and `daneq --selftest` proves the filters match the curve on screen.
+
+![The Shoreline view in a terminal, with the equalizer, the response curve and the level meters](https://raw.githubusercontent.com/fourzerosix/DanEQ/main/assets/images/daneq-2026-12-30-shoreline.png)
 
 ```
 ╭─┤Spectrum post-EQ├──────────────────────────────────┤braille  band 6/10: 1kHz +6.0dB├─╮
@@ -33,7 +36,7 @@ Docs site: https://fourzerosix.github.io/DanEQ/
 3. [Quick start](#quick-start)
 4. [Install](#install) - Linux, macOS, iPhone/iPad, ThinLinc, Docker, dependencies, uninstall
 5. [Usage examples](#usage-examples)
-6. [Playing files: transport, tempo, pitch and screw](#playing-files-transport-tempo-pitch-and-screw)
+6. [Playing files: transport, tempo, pitch and screw](#playing-files-transport-tempo-pitch-and-screw) and [the web deck](#the-web-deck)
 7. [Keys, mouse and the Esc menu](#keys-mouse-and-the-esc-menu)
 8. [Effects rack](#effects-rack)
 9. [Visualizations, bar styles, themes](#visualizations-bar-styles-themes)
@@ -47,25 +50,29 @@ Docs site: https://fourzerosix.github.io/DanEQ/
 17. [Development and testing](#development-and-testing)
 18. [Publishing](#publishing)
 19. [FAQ and roadmap](#faq-and-roadmap)
+20. [For Dan](#for-dan)
 
 ## What you get
 
-- **Equalizer**: 4, 6, 8 or 10 bands (`--bands`), +/-12 dB per band, preamp, bypass for A/B, mute, 8 presets,
-  auto headroom, RBJ biquad filters in real time. Export your curve as Equalizer APO / EasyEffects text.
+- **Parametric equalizer**: 4, 6, 8 or 10 bands (`--bands`), +/-12 dB each. Works as a plain graphic EQ, or grab a dot on the
+  response curve and move its frequency, gain, Q and type. Preamp, click-free bypass for A/B, mute, 8 presets, auto headroom.
+  Exports and **imports** Equalizer APO text, so AutoEq headphone corrections load as they are.
 - **Effects rack**: compressor, overdrive, bitcrusher, megaphone, phaser, flanger, chorus, tremolo, echo,
   reverb and stereo widener, each with braille rotary knobs.
-- **15 views**: spectrum (6 bar styles), waterfall, scope, vectorscope, radial, spinning vinyl record,
-  reel-to-reel tape deck, fire, starfield, ripples, matrix rain, tunnel, plasma, aurora, analog VU meters.
-  30 color themes, with btop-style theme background on/off (transparency). 60 fps.
+- **17 views**: spectrum (6 bar styles), waterfall, scope, vectorscope, radial, spinning vinyl record,
+  reel-to-reel tape deck, fire, starfield, ripples, matrix rain, tunnel, plasma, aurora, analog VU meters, a
+  city skyline and an evening at the shore. 32 color themes, with btop-style theme background on/off (transparency). 60 fps.
 - **File player**: open files and folders from inside the app (or on the command line), playlists, play/pause,
   previous/next, seek, repeat, shuffle, with every EQ band, effect and visual working on the music.
 - **Pitch, tempo and SCREW** knobs for file playback: change tempo without pitch, pitch without tempo, or slow both
   together like a record (the SCREW knob is a styrofoam cup, a nod to DJ Screw).
+- **Record** what you hear to a WAV (`w` or `--record`), effects and all.
 - **Nerd mode**: btop-style audio process, stream and device monitor.
 - **Esc menu** like btop, resizable panels (keys and mouse drag), full mouse support.
 - **Test signals**: 17 synthesized animals, cartoon sound effects, a bullhorn loudspeaker, binaural beats,
   dial-up modem, touch tones, morse, noise colors, and 12 public domain tunes including Amazing Grace.
-- **Real public domain recordings** (Apollo 11, FDR, JFK) fetched on demand.
+- **Real public domain recordings** fetched on demand: Bessie Smith with Louis Armstrong, Rhapsody in Blue with Gershwin at the
+  piano, King Oliver, Apollo 11, FDR, JFK.
 - **No root, no kernel modules.** PulseAudio and PipeWire on Linux; PortAudio plus a loopback driver on macOS.
 
 ## Platform support
@@ -241,12 +248,14 @@ daneq --restore                         # clean up after a crash (Linux)
 daneq song.flac                         # play a file through the EQ
 daneq --loop loop.wav                   # loop it
 daneq --no-output song.mp3              # visualize and EQ without playing (silent preview)
+daneq --screw 0.75 --fx echo --record slowed.wav song.mp3      # print a slowed version while you listen
 
 # --- measurement and EQ testing ------------------------------------------------------------------
 daneq --selftest                        # prove accuracy: real tones vs the displayed response, all layouts
 daneq --pink --no-output                # pink noise: boost a band and watch the spectrum bulge
 daneq --sweep                           # 20 Hz to 20 kHz sweep: the moving peak follows your curve
 daneq --export > my-curve.apo.txt       # save the curve as Equalizer APO / EasyEffects text
+daneq --import daneq-curve.txt          # load a curve: from the web deck, AutoEq, or another machine
 daneq --list-presets                    # Flat, Bass boost, Treble boost, Vocal, Loudness, Rock, ...
 
 # --- fun ------------------------------------------------------------------------------------------
@@ -258,6 +267,7 @@ daneq --grace --view vinyl --theme gold # Amazing Grace on a spinning record
 daneq --tetris --view reel-to-reel      # Korobeiniki on tape
 daneq --clip moon --view scope          # Apollo 11, one small step
 daneq --cartoon --style mirror          # slide whistles with a mirrored spectrum
+daneq --clip stlouis --view shoreline   # Bessie Smith and Louis Armstrong, 1925, by the ocean
 
 # --- engineering ---------------------------------------------------------------------------------
 daneq --nerd                            # start in nerd mode (audio processes, streams, devices)
@@ -291,6 +301,7 @@ the track number and the shuffle and repeat switches. Everything is clickable.
 | `<` / `>` | seek back / forward 5 seconds |
 | `R` | repeat: off, all, one |
 | `S` | shuffle on/off |
+| `X` | chop: jump back a beat and play it again |
 
 **File browser**: Up/Down move, Enter opens a folder or plays the file (the whole folder becomes the playlist, starting
 at that file), Space marks files to build your own playlist, Backspace or Left goes up, `~` home, `.` shows hidden files,
@@ -308,6 +319,17 @@ return with *Back to live input* in the Esc menu.
 Pitch and tempo use WSOLA time stretching with a cubic resampler; with all three at neutral the audio is bit-exact.
 Moving the knobs during playback is click-free. These controls apply to file playback, not to live system audio.
 
+## The web deck
+
+https://fourzerosix.github.io/DanEQ/ is DanEQ in a browser tab. It is not a mock-up: the equalizer, all eleven effects, the pitch, tempo
+and SCREW controls and the limiter are a JavaScript port of this package, and the test suite runs both and compares the samples.
+
+- A shelf with beats, 1920s records, US Air Force bands, speeches, chiptunes, every animal, and test signals. Or open your own files; they never leave your computer.
+- Drag the dots on the curve, turn on pedals, pull the cup down. The keys are the ones below.
+- All 17 views and 32 themes, full screen if you like.
+- **Record** saves a WAV. **Copy a link to this sound** puts the whole setup in a URL. **Save the curve** writes a file for `daneq --import`.
+- In desktop Chrome and Edge, **Equalize a browser tab** runs another tab through the deck.
+
 ## Keys, mouse and the Esc menu
 
 Press **Esc** for a btop-style menu (view, bar style, theme, EQ preset, FX rack, nerd mode, auto headroom,
@@ -320,6 +342,10 @@ the mouse works too. Press `?` for an in-app key list.
 | Up / Down, `k` / `j` | gain +/- 0.5 dB (FX mode: knob fine) |
 | PgUp / PgDn, `K` / `J` | gain +/- 3 dB (FX mode: knob coarse) |
 | `0` | zero the band (FX mode: reset the knob) |
+| `-` / `=` | band frequency down / up by a semitone (`_` / `+` a third of an octave) |
+| `;` / `'` | band Q: wider / narrower |
+| `y` | band type: bell, low shelf, high shelf |
+| `\` | put the band back on its standard frequency, Q and type |
 | `r` | reset all bands and preamp (FX mode: reset the effect) |
 | `b` | bypass the EQ for A/B (FX mode: bypass the whole rack) |
 | `p` / `P` | next / previous EQ preset |
@@ -327,7 +353,7 @@ the mouse works too. Press `?` for an in-app key list.
 | `a` | auto headroom: preamp so boosts cannot clip |
 | `f` | toggle the FX rack |
 | Tab, `1`-`9` | FX: next effect / pick effect |
-| `o` or Space | FX: effect on/off |
+| `o` | FX: effect on/off |
 | `v` / `V` | next / previous view |
 | `g` | spectrum bar style |
 | `c` / `C` | next / previous theme |
@@ -336,14 +362,15 @@ the mouse works too. Press `?` for an in-app key list.
 | `{` `}` | fader columns narrower / wider |
 | `n` | nerd mode |
 | `m` | mute |
+| `w` | record the output to `~/daneq-recordings/` (press again to stop) |
 | `e` | export Equalizer APO text |
 | `B` | theme background true/false (transparent when false) |
 | `s` | save settings |
 | `?` | help |
 | `q` | quit (settings are saved automatically) |
 
-Mouse: click or drag a fader, scroll the wheel over a band or knob, double click a fader to zero it, click FX tabs,
-drag the panel borders to resize.
+Mouse: click or drag a fader, drag a dot on the response curve (sideways is frequency, up and down is gain, the wheel is Q),
+scroll the wheel over a band or knob, double click a fader to zero it, click FX tabs, drag the panel borders to resize.
 
 ## Effects rack
 
@@ -371,11 +398,11 @@ oversampled, so extreme drive can alias.
 ## Visualizations, bar styles, themes
 
 **Views** (`v` / `V` or `--view`): spectrum, waterfall, scope, vectorscope, radial, vinyl, reel-to-reel, fire,
-starfield, ripples, matrix, tunnel, plasma, aurora, VU meters. The audio-reactive ones respond to bass, mid and treble separately.
+starfield, ripples, matrix, tunnel, plasma, aurora, VU meters, skyline, shoreline. The audio-reactive ones respond to bass, mid and treble separately.
 
 **Bar styles** (`g` or `--style`): braille, line, mirror, dots, blocks, ascii.
 
-**Themes** (`c` / `C` or `--theme`): `classic`, `ice`, `fire`, `synthwave`, `mono`, `ocean`, `forest`, `sunset`, `vaporwave`, `matrix`, `gold`, `lava`, `aurora`, `candy`, `nord`, `dracula`, `gruvbox`, `cyberpunk`, `rainbow`, `thermal`, `tokyonight`, `solarized`, `monokai`, `catppuccin`, `everforest`, `rosepine`, `kanagawa`, `sakura`, `toxic`, `bubblegum`.
+**Themes** (`c` / `C` or `--theme`): `classic`, `ice`, `fire`, `synthwave`, `mono`, `ocean`, `forest`, `sunset`, `vaporwave`, `matrix`, `gold`, `lava`, `aurora`, `candy`, `nord`, `dracula`, `gruvbox`, `cyberpunk`, `rainbow`, `thermal`, `tokyonight`, `solarized`, `monokai`, `catppuccin`, `everforest`, `rosepine`, `kanagawa`, `sakura`, `toxic`, `bubblegum`, `emerald`, `shoreline`.
 
 **Theme background**: like btop's `theme_background`, each theme paints its own background color. Press `B`, use the Esc menu (*Theme background true/false*) or start with `--transparent` to let your terminal's own background or transparency show through. The choice is saved.
 
@@ -469,6 +496,14 @@ daneq --clip infamy     # FDR, "a date which will live in infamy"
 daneq --clip fdr        # FDR, the full 8 Dec 1941 address
 daneq --clip jfk        # JFK inaugural address
 daneq --clip cuba       # JFK Cuban Missile Crisis address
+daneq --clip stlouis    # Bessie Smith and Louis Armstrong, St. Louis Blues (1925)
+daneq --clip rhapsody   # Rhapsody in Blue, Paul Whiteman with George Gershwin (1924)
+daneq --clip dippermouth # King Oliver's Creole Jazz Band (1923)
+daneq --clip downhearted # Bessie Smith, Downhearted Blues (1923)
+daneq --clip mapleleaf  # Maple Leaf Rag, US Air Force Strolling Strings
+daneq --clip bluesmarch # St. Louis Blues March, US Air Force Band
+daneq --clip mountain   # Go Tell It on the Mountain, US Air Force Band
+daneq --clip gymnopedie # Satie on guitar, Michael Laucke
 daneq --clip jazzsinger # The Jazz Singer (1927): "You ain't heard nothin' yet" (first talkie line)
 daneq --clip barbra     # Night of the Living Dead (1968): "They're coming to get you, Barbra!"
 daneq --clip farmhouse  # Night of the Living Dead: "They know we're in here now"
@@ -477,7 +512,8 @@ daneq --clip https://example.org/some.ogg      # any URL
 daneq --clip ~/Music/thing.flac                # any local file
 ```
 
-The speeches are works of the US government (public domain under 17 USC 105). The Jazz Singer (1927) entered the US
+US recordings published before 1926 are in the public domain, and so is the work of US military bands; Michael Laucke released his
+recording himself. The speeches are works of the US government (public domain under 17 USC 105). The Jazz Singer (1927) entered the US
 public domain in 2023, and Night of the Living Dead (1968) was released without a copyright notice, so both are
 public domain in the US. All are hosted on Wikimedia Commons. The Night of the Living Dead clips are cut out of the
 full film on your machine with ffmpeg (only that part is downloaded) and cached as a small WAV; they need ffmpeg.
@@ -502,7 +538,8 @@ tools and the PortAudio device list. Without `pactl` it still shows processes.
 
 | Path | What |
 | --- | --- |
-| `~/.config/daneq/config.json` | EQ gains per layout, preamp, FX knobs, theme, view, style, layout sizes |
+| `~/daneq-recordings/` | WAV files made with the `w` key |
+| `~/.config/daneq/config.json` | EQ gains, frequencies, Q and types per layout, preamp, FX knobs, theme, view, style, layout sizes |
 | `~/.config/daneq/daneq-10band.apo.txt` | written by the `e` key |
 | `~/.config/daneq/clips.json` | your own named clips |
 | `~/.cache/daneq/clips/` | downloaded public domain clips |
@@ -531,12 +568,14 @@ usage: daneq [-h] [--demo [NAME]] [--beat HZ|NAME] [--carrier HZ]
              [--clip NAME|PATH|URL] [--list-clips] [--list-demos]
              [--backend {auto,pulse,portaudio}] [--input DEVICE]
              [--output DEVICE] [--list-devices] [--no-output] [--sink NAME]
-             [--capture SOURCE] [--rate RATE] [--latency MS] [--loop]
-             [--repeat {off,all,one}] [--shuffle] [--once] [--recursive]
-             [--pitch ST] [--tempo PCT] [--screw RATIO] [--bands {4,6,8,10}]
+             [--capture SOURCE] [--record FILE] [--rate RATE] [--latency MS]
+             [--loop] [--repeat {off,all,one}] [--shuffle] [--once]
+             [--recursive] [--pitch ST] [--tempo PCT] [--screw RATIO]
+             [--bands {4,6,8,10}]
              [--preset {Flat,Bass boost,Treble boost,Vocal,Loudness,Rock,Electronic,Classical}]
-             [--theme {classic,ice,fire,synthwave,mono,ocean,forest,sunset,vaporwave,matrix,gold,lava,aurora,candy,nord,dracula,gruvbox,cyberpunk,rainbow,thermal,tokyonight,solarized,monokai,catppuccin,everforest,rosepine,kanagawa,sakura,toxic,bubblegum}]
-             [--view {spectrum,waterfall,scope,vectorscope,radial,vinyl,reel-to-reel,fire,starfield,ripples,matrix,tunnel,plasma,aurora,vu-meters}]
+             [--import FILE]
+             [--theme {classic,ice,fire,synthwave,mono,ocean,forest,sunset,vaporwave,matrix,gold,lava,aurora,candy,nord,dracula,gruvbox,cyberpunk,rainbow,thermal,tokyonight,solarized,monokai,catppuccin,everforest,rosepine,kanagawa,sakura,toxic,bubblegum,emerald,shoreline}]
+             [--view {spectrum,waterfall,scope,vectorscope,radial,vinyl,reel-to-reel,fire,starfield,ripples,matrix,tunnel,plasma,aurora,vu-meters,skyline,shoreline}]
              [--style {braille,line,mirror,dots,blocks,ascii}] [--fx LIST]
              [--fps N] [--nerd] [--transparent] [--no-mouse] [--list]
              [--export] [--list-presets] [--restore] [--selftest] [--version]
@@ -573,6 +612,8 @@ audio routing:
   --no-output           do not play audio, just process and visualize
   --sink NAME           output sink (default: current default sink)
   --capture SOURCE      capture from this source instead of the virtual sink
+  --record FILE         record the processed output to this WAV file from the
+                        start
   --rate RATE           sample rate (default 48000)
   --latency MS          stream latency in ms (default 30)
   --loop                same as --repeat all
@@ -592,9 +633,11 @@ interface:
   --bands {4,6,8,10}    number of EQ bands (default 10)
   --preset {Flat,Bass boost,Treble boost,Vocal,Loudness,Rock,Electronic,Classical}
                         start with this EQ preset
-  --theme {classic,ice,fire,synthwave,mono,ocean,forest,sunset,vaporwave,matrix,gold,lava,aurora,candy,nord,dracula,gruvbox,cyberpunk,rainbow,thermal,tokyonight,solarized,monokai,catppuccin,everforest,rosepine,kanagawa,sakura,toxic,bubblegum}
+  --import FILE         load a curve from Equalizer APO text (the web deck's
+                        export, AutoEq's ParametricEQ.txt, ...)
+  --theme {classic,ice,fire,synthwave,mono,ocean,forest,sunset,vaporwave,matrix,gold,lava,aurora,candy,nord,dracula,gruvbox,cyberpunk,rainbow,thermal,tokyonight,solarized,monokai,catppuccin,everforest,rosepine,kanagawa,sakura,toxic,bubblegum,emerald,shoreline}
                         color theme
-  --view {spectrum,waterfall,scope,vectorscope,radial,vinyl,reel-to-reel,fire,starfield,ripples,matrix,tunnel,plasma,aurora,vu-meters}
+  --view {spectrum,waterfall,scope,vectorscope,radial,vinyl,reel-to-reel,fire,starfield,ripples,matrix,tunnel,plasma,aurora,vu-meters,skyline,shoreline}
                         start in this view
   --style {braille,line,mirror,dots,blocks,ascii}
                         spectrum bar style
@@ -627,7 +670,6 @@ virtual sink.
 | "pactl/parec/pacat not found" | Linux: install `pulseaudio-utils` (works with PipeWire) |
 | No sound after a crash (Linux) | `daneq --restore` |
 | Sound is delayed against video | `--latency 15` |
-| Tiny clicks when dragging a fader fast | Expected: coefficients change between blocks |
 | macOS: "no loopback capture device found" | Install BlackHole (`brew install --cask blackhole-2ch`), then `daneq --list-devices` |
 | macOS: silence | Terminal needs Microphone permission; check System Settings > Privacy & Security |
 | macOS: garbled box characters | Use Homebrew Python and iTerm2 or Terminal.app with UTF-8 |
@@ -650,6 +692,8 @@ daneq --demo pink --no-output # eyeball check
 
 Layout: `daneq/dsp.py` (filters, analyzer), `effects.py`, `sounds.py` + `synth.py` (test signals), `visuals.py`,
 `ui.py`, `nerd.py`, `audio.py` (Pulse and PortAudio backends), `clips.py`, `themes.py`, `cli.py`.
+The website is in `site/`: `dsp.js` (the signal path), `views.js`, `deck.js`, and `build_data.py`, which writes themes, presets, knobs and
+tunes out of the package so the two cannot drift apart. `make site` builds it into `public/`; `make serve` builds and opens it on port 8000.
 CI runs the tests on Linux and macOS. Packaging metadata lives in `setup.cfg` so that even old pip/setuptools
 (such as the ones Apple ships) install it correctly.
 
@@ -664,13 +708,22 @@ site at https://fourzerosix.github.io/DanEQ/. See `RELEASING.md` for the one-tim
 
 **Can I use it as a permanent system EQ?** Run it in a terminal multiplexer. A headless daemon mode is on the roadmap.
 
-**Roadmap ideas**: gapless playback and cover art; headless daemon with systemd user unit; Equalizer APO import (AutoEq headphone profiles);
-named user presets saved from the menu; per-app routing; recording the processed output to WAV; MIDI/OSC control;
+**Roadmap ideas**: gapless playback and cover art; headless daemon with systemd user unit;
+named user presets saved from the menu; per-app routing; MIDI/OSC control;
 Windows WASAPI loopback; a native iOS app; pitch shifting and convolution reverb.
 
 ## License
 
-GPL-3.0 (see `LICENSE`). Public domain tunes and recordings keep their own status as described above.
+GPL-3.0 (see `LICENSE`). Public domain tunes and recordings keep their own status as described above. The beats in `site/tunes` are CC0.
+The Archivo typeface on the website is under the SIL Open Font License.
+
+## For Dan
+
+| | | |
+| --- | --- | --- |
+| [![A record whose groove draws Pops holding Dan by the ocean](https://raw.githubusercontent.com/fourzerosix/DanEQ/main/assets/art/pops-and-dan-groove.jpg)](https://raw.githubusercontent.com/fourzerosix/DanEQ/main/assets/art/pops-and-dan-groove.jpg) | [![Jeremy and Dan, drawn in level meter segments](https://raw.githubusercontent.com/fourzerosix/DanEQ/main/assets/art/jeremy-and-dan-stereo.jpg)](https://raw.githubusercontent.com/fourzerosix/DanEQ/main/assets/art/jeremy-and-dan-stereo.jpg) | [![Pops and Dan on the porch rail watching the sun go down, drawn in dots](https://raw.githubusercontent.com/fourzerosix/DanEQ/main/assets/art/shoreline.jpg)](https://raw.githubusercontent.com/fourzerosix/DanEQ/main/assets/art/shoreline.jpg) |
+
+Made from family photos, big enough to print at 12 by 16 inches: [`assets/art`](https://github.com/fourzerosix/DanEQ/tree/main/assets/art). The two of them on the rail are also in the app: `daneq --view shoreline --theme shoreline`.
 
 ---
 

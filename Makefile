@@ -3,7 +3,8 @@
 #   make test         run the unit tests
 #   make check        tests + DSP self-test + a headless demo smoke test
 #   make build        build sdist and wheel, then run twine check
-#   make site         build the GitHub Pages site into ./public (needs pandoc)
+#   make site         build the GitHub Pages site into ./public (needs pandoc, ffmpeg and Pillow)
+#   make serve        build it and serve it on http://localhost:8000 (the web deck needs a real address, not a file)
 #   make docker       build the Docker image locally
 #   make release-check  verify version, changelog and tag are consistent before releasing
 #   make bump V=0.4.1 set the version in daneq/__init__.py and add a CHANGELOG stub
@@ -12,7 +13,7 @@
 PYTHON ?= python3
 VERSION := $(shell $(PYTHON) -c 'import re; print(re.search(r"__version__ = \"(.+?)\"", open("daneq/__init__.py").read()).group(1))')
 
-.PHONY: dev test check build site docker release-check bump clean
+.PHONY: dev test check build site serve docker release-check bump clean
 
 dev:
 	$(PYTHON) -m pip install -e ".[dev,audio]"
@@ -31,7 +32,11 @@ build: clean
 
 site:
 	bash site/build.sh public
-	@echo "Open public/index.html in a browser"
+	@echo "Run 'make serve' to try it"
+
+serve: site
+	@echo "http://localhost:8000"
+	cd public && $(PYTHON) -m http.server 8000
 
 docker:
 	docker build -t daneq:$(VERSION) -t daneq:latest .

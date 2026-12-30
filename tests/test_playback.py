@@ -265,7 +265,7 @@ def test_movie_clips_are_registered_with_slices():
     assert clips.BUILTIN["barbra"]["start"] > 0 and clips.BUILTIN["barbra"]["length"] > 0
 
 
-def test_themes_all_have_a_background_and_there_are_thirty():
+def test_themes_all_have_a_background():
     assert len(THEME_ORDER) >= 30
     for name, th in THEMES.items():
         assert len(th["bg"]) == 3 and all(0 <= c <= 255 for c in th["bg"]), name

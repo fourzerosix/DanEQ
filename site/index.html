@@ -3,101 +3,168 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DanEQ - terminal equalizer, effects rack and audio visualizer</title>
-  <meta name="description" content="A btop-style terminal equalizer, effects rack and audio visualizer for Linux and macOS. Braille UI, 10-band EQ, 11 effects, 11 visualizations.">
+  <title>DanEQ: put on a record and pull it apart</title>
+  <meta name="description" content="A terminal equalizer, effects rack and visualizer that also runs in your browser. Parametric EQ, eleven effects, a SCREW knob and a shelf of public domain records.">
+  <meta property="og:title" content="DanEQ">
+  <meta property="og:description" content="Put on a record and pull it apart. Parametric EQ, eleven effects, a SCREW knob and a shelf of public domain records, in your terminal or your browser.">
+  <meta property="og:image" content="https://fourzerosix.github.io/DanEQ/assets/images/social-card.jpg">
+  <meta name="theme-color" content="#071832">
+  <link rel="icon" href="assets/images/daneq-icon.png">
+  <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
-<nav class="top">
-  <a class="brand" href="index.html">DanEQ</a>
-  <a href="docs.html">Docs</a>
-  <a href="changelog.html">Changelog</a>
-  <a href="https://github.com/fourzerosix/DanEQ">GitHub</a>
-  <a href="https://pypi.org/project/daneq/">PyPI</a>
-  <a href="https://hub.docker.com/r/fourzerosix/daneq">Docker</a>
+<body class="home">
+<a class="skip" href="#deck">Skip to the deck</a>
+<header class="banner"><a href="index.html" aria-label="DanEQ home"><picture><source media="(min-width: 700px)" srcset="assets/images/daneq-header-wide.jpg" width="2880" height="460"><img src="assets/images/daneq-header.jpg" width="2400" height="600" alt="DanEQ in chrome and green graffiti letters, in front of a skyline made of level meters"></picture></a></header>
+<nav class="top" aria-label="Main">
+  <a href="#deck">Play</a><a href="#terminal">Terminal</a><a href="#install">Install</a><a href="#prints">Prints</a><a href="#dan">For Dan</a><a href="docs.html">Docs</a><a href="changelog.html">Changelog</a>
+  <span class="out"><a href="https://github.com/fourzerosix/DanEQ">GitHub</a><a href="https://pypi.org/project/daneq/">PyPI</a><a href="https://hub.docker.com/r/fourzerosix/daneq">Docker</a></span>
 </nav>
 
-<section class="hero">
-  <span class="badge">v@VERSION@</span>
-  <h1 class="sr-only">DanEQ</h1>
-  <img class="logo" src="assets/images/daneq-logo-full.jpg" alt="DanEQ logo">
-  <p>A btop-style <b>equalizer, effects rack and audio visualizer</b> for your terminal. It sits in the audio path,
-     so the faders change what you hear, and a built-in self-test proves the filters match the curve on screen.</p>
-  <div class="cta">
-    <a class="primary" href="#install">Install</a>
-    <a href="docs.html">Read the docs</a>
-    <a href="https://github.com/fourzerosix/DanEQ">Source</a>
+<div class="intro">
+  <h1>Put on a record and pull it apart.</h1>
+  <p>DanEQ is an equalizer, effects rack and visualizer for your terminal. This one runs in your browser, on the same filters and the same knobs. Pick a tune, drag the curve, slow it down.</p>
+</div>
+
+<section class="deck" id="deck" tabindex="-1" aria-label="DanEQ web deck">
+  <div class="screen" id="screen">
+    <canvas id="view" role="img" aria-label="Visualization of the music"></canvas>
+    <button type="button" class="big" id="big"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg><span>Play <b id="bigname">Ferry Lights</b></span></button>
+    <p class="note" id="note"></p>
+    <button type="button" class="full" id="full" aria-label="Full screen" title="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+  </div>
+
+  <div class="shelf" id="shelf" aria-label="Things to play">
+    <div class="shelfhead"><h2>The shelf</h2>
+      <label class="btn"><input type="file" id="files" accept="audio/*,video/mp4,video/webm" multiple>Open your own files</label>
+      <button type="button" id="tab" hidden>Equalize a browser tab</button></div>
+    <div class="list" id="list"></div>
+  </div>
+
+  <div class="transport">
+    <div class="keys">
+      <button type="button" id="prev" aria-label="Previous"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.5v14H6zM20 5v14L9.5 12z"/></svg></button>
+      <button type="button" id="play" class="main" aria-label="Play"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="i-play" d="M7 4.5v15l13-7.5z"/><path class="i-pause" d="M6.5 5h4v14h-4zM13.5 5h4v14h-4z"/></svg></button>
+      <button type="button" id="next" aria-label="Next"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 5H18v14h-2.5zM4 5v14l10.5-7z"/></svg></button>
+      <button type="button" id="chop" title="Jump back a beat (X)">Chop</button>
+    </div>
+    <div class="seekbox"><div class="now"><b id="title">Nothing on yet</b> <span id="by"></span></div>
+      <div class="seek" id="seek" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><canvas id="wave"></canvas></div></div>
+    <span class="time" id="time">0:00 / 0:00</span>
+    <div class="keys">
+      <button type="button" id="repeat" aria-pressed="false">Repeat</button><button type="button" id="shuffle" aria-pressed="false">Shuffle</button>
+      <button type="button" id="rec" aria-pressed="false" class="rec">Record</button>
+      <label class="vol"><span>Volume</span><input type="range" id="vol" min="0" max="100" value="80"></label>
+    </div>
+  </div>
+
+  <div class="looks">
+    <label>View <select id="viewsel"></select></label>
+    <label id="stylelab">Bars <select id="stylesel"></select></label>
+    <label>Theme <select id="themesel"></select></label>
+    <p class="say" id="say" role="status"></p>
+  </div>
+
+  <section class="unit eq" aria-labelledby="h-eq">
+    <header><h2 id="h-eq">Parametric EQ</h2>
+      <div class="seg" id="bands" role="group" aria-label="Number of bands"></div>
+      <label>Preset <select id="preset"></select></label>
+      <button type="button" id="headroom">Auto headroom</button><button type="button" id="eqreset">Reset</button>
+      <button type="button" id="bypass" class="led" aria-pressed="true">EQ on</button></header>
+    <div class="eqbody">
+      <div class="faders" id="faders"></div>
+      <div class="curve"><canvas id="curve" aria-label="Response curve. Drag a dot sideways for frequency and up or down for gain." role="img"></canvas></div>
+      <div class="band" id="bandbox"></div>
+    </div>
+  </section>
+
+  <section class="unit fx" aria-labelledby="h-fx">
+    <header><h2 id="h-fx">Effects</h2><span class="desc" id="fxdesc"></span><button type="button" id="rack" class="led" aria-pressed="true">Rack on</button></header>
+    <div class="pedals" id="pedals" role="group" aria-label="Effects, in the order the sound passes through them"></div>
+    <div class="knobs" id="fxknobs"></div>
+  </section>
+
+  <section class="unit speed" aria-labelledby="h-speed">
+    <header><h2 id="h-speed">Speed</h2><span class="desc" id="speednow"></span><button type="button" id="speedreset">Reset</button></header>
+    <div class="speedbody"><div class="knobs" id="speedknobs"></div>
+      <div class="cupbox"><div id="cup" class="cup" role="slider" tabindex="0" aria-label="Screw: slow pitch and tempo together"></div>
+        <div class="cuptext"><b id="cupval">1.00x</b><span id="cupst">full speed</span><button type="button" id="screwed">Screw it</button></div></div></div>
+  </section>
+
+  <section class="unit out" aria-labelledby="h-out">
+    <header><h2 id="h-out">Output</h2><span class="desc" id="outnote"></span></header>
+    <canvas id="meters" role="img" aria-label="Left and right level meters"></canvas>
+    <div class="tools"><button type="button" id="share">Copy a link to this sound</button><button type="button" id="save">Save the curve</button><label class="btn"><input type="file" id="load" accept=".txt,text/plain">Load a curve</label><button type="button" id="nerd" aria-expanded="false" aria-controls="nerdbox">Nerd mode</button><button type="button" id="keysbtn">Keys</button></div>
+    <dl class="nerd" id="nerdbox" hidden></dl>
+  </section>
+</section>
+
+<dialog id="keysdlg" aria-labelledby="keysh"><h2 id="keysh">Keys</h2><p>The same as in the terminal. Click anywhere on the deck first.</p><dl class="keylist" id="keylist"></dl><form method="dialog"><button>Close</button></form></dialog>
+<noscript><p class="wrap">The deck needs JavaScript. The terminal version does not: <a href="docs.html">read the docs</a>.</p></noscript>
+
+<main class="wrap">
+<section id="terminal">
+  <h2>The real one lives in your terminal</h2>
+  <p>It sits in the audio path of your whole machine: YouTube, Spotify, games, everything goes through the curve. No root, no kernel modules, happy over SSH and ThinLinc. A built-in self-test proves that the filters do what the screen says.</p>
+  <div class="gallery">
+@GALLERY@
   </div>
 </section>
 
-<div class="term">
-  <div class="bar">daneq --demo music --no-output</div>
-  <div class="bars" id="bars" aria-hidden="true"></div>
-  <pre>10-band EQ | 11 effects | 11 views | 20 themes | 60 fps | braille everything</pre>
-</div>
-
-<h2>What you get</h2>
-<div class="grid">
-  <div class="card"><h3>Real equalizer</h3><p>4, 6, 8 or 10 bands, +/-12 dB, preamp, A/B bypass, presets, auto headroom. RBJ biquads in real time. Export to Equalizer APO.</p></div>
-  <div class="card"><h3>Effects rack</h3><p>Compressor, overdrive, bitcrusher, megaphone, phaser, flanger, chorus, tremolo, echo, reverb, widener, with braille rotary knobs.</p></div>
-  <div class="card"><h3>15 visualizations</h3><p>Spectrum with 6 styles, waterfall, scope, vectorscope, radial, spinning vinyl, reel-to-reel tape deck, fire, starfield, ripples, matrix, tunnel, plasma, aurora, VU meters. 30 themes.</p></div>
-  <div class="card"><h3>File player with pitch, tempo and screw</h3><p>Play files and folders with a transport bar, then change pitch and tempo independently or slow both together like a record.</p></div>
-  <div class="card"><h3>Nerd mode</h3><p>btop-style audio process, stream and device monitor for Linux engineers.</p></div>
-  <div class="card"><h3>Test signals</h3><p>Synthesized animals, cartoon effects, bullhorn, binaural beats, dial-up, public domain tunes like Amazing Grace, and real NASA, FDR and JFK clips.</p></div>
-  <div class="card"><h3>Runs where you work</h3><p>Linux (PulseAudio, PipeWire, ThinLinc), macOS (BlackHole), Docker. No root, no kernel modules.</p></div>
-</div>
-
-<h2 id="install">Install</h2>
-<div class="tabs" role="tablist">
-  <button class="on" data-t="pipx">pipx / pip</button>
-  <button data-t="linux">Linux script</button>
-  <button data-t="mac">macOS</button>
-  <button data-t="docker">Docker</button>
-</div>
-<div class="pane on" id="pipx"><pre><code>pipx install daneq
+<section id="install" class="split">
+  <div>
+    <h2>Install</h2>
+    <div class="tabs" role="tablist" aria-label="Ways to install">
+      <button type="button" role="tab" aria-selected="true" aria-controls="p-pipx">pipx</button><button type="button" role="tab" aria-selected="false" aria-controls="p-linux" tabindex="-1">Linux script</button><button type="button" role="tab" aria-selected="false" aria-controls="p-mac" tabindex="-1">macOS</button><button type="button" role="tab" aria-selected="false" aria-controls="p-docker" tabindex="-1">Docker</button>
+    </div>
+    <div role="tabpanel" id="p-pipx"><pre><code>pipx install "daneq[audio]"
 daneq --selftest
-daneq --demo pink --no-output</code></pre></div>
-<div class="pane" id="linux"><pre><code>git clone https://github.com/fourzerosix/DanEQ.git &amp;&amp; cd DanEQ
+daneq                          # equalize everything playing
+daneq --demo --view skyline    # or just look around</code></pre></div>
+    <div role="tabpanel" id="p-linux" hidden><pre><code>git clone https://github.com/fourzerosix/DanEQ.git &amp;&amp; cd DanEQ
 scripts/install.sh
-daneq                     # equalize everything playing on this machine</code></pre></div>
-<div class="pane" id="mac"><pre><code>git clone https://github.com/fourzerosix/DanEQ.git &amp;&amp; cd DanEQ
-scripts/install.sh        # offers Homebrew Python, BlackHole, switchaudio-osx
+daneq                          # equalize everything playing</code></pre></div>
+    <div role="tabpanel" id="p-mac" hidden><pre><code>git clone https://github.com/fourzerosix/DanEQ.git &amp;&amp; cd DanEQ
+scripts/install.sh             # offers Homebrew Python and BlackHole
 daneq --list-devices
 daneq</code></pre></div>
-<div class="pane" id="docker"><pre><code>docker run -it --rm fourzerosix/daneq --demo --no-output
-# or from GitHub's registry:
+    <div role="tabpanel" id="p-docker" hidden><pre><code>docker run -it --rm fourzerosix/daneq --demo --no-output
 docker run -it --rm ghcr.io/fourzerosix/daneq --zoo --fx reverb --no-output</code></pre></div>
+  </div>
+  <div>
+    <h2>Take your curve home</h2>
+    <p>Found a sound you like up there? Press <b>Save the curve</b>, then load it into the terminal and hear it on everything:</p>
+<pre><code>daneq --import daneq-curve.txt</code></pre>
+    <p>It is plain Equalizer APO text, so the headphone corrections from AutoEq load the same way, here and there.</p>
+  </div>
+</section>
 
-<h2>Screenshots</h2>
-<div class="gallery">
-@GALLERY@
-</div>
+<section id="prints">
+  <h2>Prints</h2>
+  <p>Three posters made from family photos with the parts DanEQ is made of. Click for the full size: they print well at 12 by 16 inches.</p>
+  <div class="prints">
+    <figure><a href="assets/art/pops-and-dan-groove.jpg"><img loading="lazy" width="900" height="1200" src="assets/art/pops-and-dan-groove.webp" alt="A record whose groove draws a curly-haired man holding a small boy in front of the ocean"></a><figcaption>One spiral, from the rim to the center. It gets thicker where the light is.</figcaption></figure>
+    <figure><a href="assets/art/jeremy-and-dan-stereo.jpg"><img loading="lazy" width="900" height="1200" src="assets/art/jeremy-and-dan-stereo.webp" alt="Two smiling men, arms around each other, drawn in green level meter segments that rise like a spectrum"></a><figcaption>A spectrum in thirty columns of level meter segments.</figcaption></figure>
+    <figure><a href="assets/art/shoreline.jpg"><img loading="lazy" width="900" height="1200" src="assets/art/shoreline.webp" alt="The man and the boy on a porch rail watching the sun go down over the ocean, drawn in dots"></a><figcaption>Every dot is a terminal dot. The Shoreline view moves to the music.</figcaption></figure>
+  </div>
+</section>
+</main>
 
-<h2>Try these</h2>
-<pre><code>daneq --pink --no-output                 # boost a band, watch the spectrum bulge
-daneq --zoo --fx reverb --no-output      # every animal, with reverb
-daneq --grace --view vinyl --theme gold  # Amazing Grace on a spinning record
-daneq --binaural --beat alpha --view vectorscope
-daneq --clip moon --view scope           # Apollo 11, one small step
-daneq --nerd                             # audio processes, streams, devices</code></pre>
+<section id="dan" class="dan">
+  <div class="wrap">
+    <div class="photos">
+      <figure><img loading="lazy" src="assets/images/pops-and-dan.webp" width="1100" height="1100" alt="Pops with his arms around Dan, a boy in a striped shirt, on a porch rail at the beach"><figcaption>Pops and Dan</figcaption></figure>
+      <figure><img loading="lazy" src="assets/images/dan-and-me.webp" width="604" height="453" alt="Dan and Jeremy with their arms around each other's shoulders"><figcaption>Dan and me</figcaption></figure>
+    </div>
+    <h2>For Dan</h2>
+    <p class="dates">D.J.E.<br>08/13/1976 &ndash; 11/01/2011</p>
+  </div>
+</section>
 
-<footer>GPL-3.0 licensed. <a href="https://github.com/fourzerosix/DanEQ">github.com/fourzerosix/DanEQ</a></footer>
-
-<script>
-  const bars = document.getElementById('bars');
-  for (let i = 0; i < 56; i++) {
-    const b = document.createElement('i');
-    const bias = 1 - Math.abs(i - 14) / 70;               /* bass-heavy look */
-    b.style.animationDuration = (0.5 + Math.random() * 1.1) + 's';
-    b.style.animationDelay = (-Math.random() * 2) + 's';
-    b.style.height = (35 + 65 * Math.max(bias, .25) * (0.6 + Math.random() * 0.4)) + '%';
-    bars.appendChild(b);
-  }
-  document.querySelectorAll('.tabs button').forEach(btn => btn.addEventListener('click', () => {
-    document.querySelectorAll('.tabs button, .pane').forEach(e => e.classList.remove('on'));
-    btn.classList.add('on');
-    document.getElementById(btn.dataset.t).classList.add('on');
-  }));
-</script>
+<footer class="wrap">DanEQ @VERSION@, <a href="https://github.com/fourzerosix/DanEQ/blob/main/LICENSE">GPL-3.0</a>. Recordings from <a href="https://commons.wikimedia.org">Wikimedia Commons</a>, each linked to its source on the shelf. From the same bench: <a href="https://fourzerosix.github.io/SHEAradio/">SHEAradio</a>, <a href="https://fourzerosix.github.io/SAMPire/">SAMPire</a>, <a href="https://fourzerosix.github.io/anarchy-a/">anarchy-a</a>, <a href="https://fourzerosix.github.io/cool-s/">cool-s</a>.</footer>
+<script src="data.js"></script>
+<script src="dsp.js"></script>
+<script src="views.js"></script>
+<script src="deck.js"></script>
 </body>
 </html>

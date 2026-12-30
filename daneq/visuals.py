@@ -1,13 +1,15 @@
 """Visualizations. Each Visual draws into a rectangle using a Ctx from the UI."""
 from __future__ import annotations
 
+import base64
 import math
 import random
+import zlib
 from collections import deque
 
 import numpy as np
 
-from .braille import SHADE, Canvas, bar_rows, blit, to_str
+from .braille import SHADE, Canvas, bar_rows, blit
 
 TAU = 2.0 * math.pi
 STYLES = ["braille", "line", "mirror", "dots", "blocks", "ascii"]
@@ -173,7 +175,8 @@ class Vector(Visual):
             self.amp = max(float(np.abs(st).max()), 0.05, self.amp * 0.98)
             m, s = (l + r) * 0.7071 / self.amp, (l - r) * 0.7071 / self.amp
             tr.points(cxx + s * R, cyy - m * R)
-        corr = float(np.corrcoef(st[:, 0], st[:, 1])[0, 1]) if len(st) > 8 and st.std() > 1e-6 else 1.0
+        # a channel that is silent (or constant) has no correlation to speak of
+        corr = float(np.corrcoef(st[:, 0], st[:, 1])[0, 1]) if len(st) > 8 and st.std(axis=0).min() > 1e-6 else 0.0
         blit(cx.put, cx.iy, cx.ix, [(grid, cx.c.dim), (tr, cx.c.curve)])
         cx.put(cx.iy + cx.h - 1, cx.ix + 1, f"L/R corr {corr:+.2f}  (+1 mono, 0 wide, -1 out of phase)", cx.c.dim)
 
@@ -301,7 +304,7 @@ class Reel(Visual):
         tape.line(gr, gy, lxr - rr * 0.7, ly + rr * 0.72)
         for gx in (gl, gr):
             head.circle(gx, gy - 2, 2.2)
-        for k, off in enumerate((-8, 0, 8)):
+        for off in (-8, 0, 8):
             head.hspan(gy + 3, hx + off - 2, hx + off + 2)
             head.hspan(gy + 4, hx + off - 2, hx + off + 2)
         glow.circle(hx, gy + 3, 5 + cx.mid * 8)
@@ -584,6 +587,187 @@ class VUMeters(Visual):
         blit(cx.put, cx.iy, cx.ix, [(ticks, cx.c.dim), (arc, cx.c.text), (red, cx.c.warn), (needle, cx.c.accent)])
 
 
+class Skyline(Visual):
+    """The city on DanEQ's logo: every building is a slice of the spectrum, and the lake gives it all back."""
+
+    name = "Skyline"
+
+    def __init__(self):
+        rnd = random.Random(1976)
+        self.plan = [(rnd.uniform(0.55, 1.5), rnd.uniform(0.10, 0.30), rnd.randint(0, 3)) for _ in range(64)]
+        self.stars = [(rnd.random(), rnd.random() ** 1.6 * 0.5, rnd.random() * TAU) for _ in range(70)]
+        self.lit = None
+
+    def draw(self, cx):
+        W, H = cx.w * 2, cx.h * 4
+        shore = int(H * 0.84)
+        n = max(min(W // 11, len(self.plan)), 6)
+        plan = self.plan[:n]
+        edges = np.cumsum([0.0] + [p[0] for p in plan])
+        edges = np.rint(edges / edges[-1] * W).astype(int)
+        lv = np.interp(np.linspace(0, len(cx.lvl) - 1, n), np.arange(len(cx.lvl)), cx.lvl)
+        if self.lit is None or len(self.lit) != n:
+            self.lit = lv.copy()
+        self.lit += (lv - self.lit) * (1 - math.exp(-cx.dt * 9.0))
+        sky, wall, low, mid, top, needle, beacon, lake = (Canvas(cx.w, cx.h) for _ in range(8))
+        for x, y, ph in self.stars:
+            if math.sin(cx.t * 1.7 + ph) > 0.2 - cx.high * 2.0:
+                sky.set(x * W, y * H)
+        tall = shore - H * 0.06
+        for i, (_, base, cap) in enumerate(plan):
+            x0, x1 = edges[i] + 1, edges[i + 1] - 1
+            if x1 - x0 < 3:
+                continue
+            roof = int(shore - min(base + 0.62 * self.lit[i], 0.92) * tall)
+            wall.vspan(x0, roof, shore)
+            wall.vspan(x1, roof, shore)
+            wall.hspan(roof, x0, x1)
+            mx = (x0 + x1) // 2
+            if cap == 1:
+                wall.vspan(mx, roof - 5, roof)
+            elif cap == 2:
+                wall.hspan(roof - 2, x0 + 2, x1 - 2)
+            for y in range(roof + 2, shore - 1, 3):
+                f = (shore - y) / tall
+                cv = low if f < 0.28 else mid if f < 0.55 else top
+                for x in range(x0 + 2, x1 - 1, 2):
+                    if (x * 7 + y * 13 + i * 5) % 11 > 2:
+                        cv.set(x, y)
+        # the tower with the saucer
+        nx, ny = round(W * 0.62), round(H * 0.20)
+        for y in range(int(ny), shore):
+            f = (y - ny) / max(shore - ny, 1)
+            half = round(1.6 + H * 0.075 * abs(f - 0.38) ** 1.35)
+            for q in (half, half + 1):
+                needle.set(nx - q, y)
+                needle.set(nx + q, y)
+            if f > 0.12 and y % 3 == 0:                                     # the elevator shaft
+                needle.set(nx, y)
+        sw = max(H * 0.13, 7)
+        for dy, k in ((-4, 0.32), (-3, 0.62), (-2, 1.0), (-1, 1.0), (0, 0.72), (2, 0.5), (3, 0.34)):
+            needle.hspan(ny + dy, nx - sw * k, nx + sw * k)
+        needle.vspan(nx, ny - H * 0.15, ny - 4)
+        beacon.disc(nx, ny - H * 0.15 - 1, 0.8 + cx.bass * 4.0)
+        # reflection: the same picture upside down, squeezed and broken up by ripples
+        city = np.logical_or.reduce([c.a for c in (wall, low, mid, top, needle)])
+        depth = H - shore - 1
+        for d in range(1, depth):
+            src = shore - int(d * shore / max(depth, 1) * 0.8)
+            if 0 <= src < H:
+                shift = int(round(math.sin(d * 1.1 + cx.t * 2.2) * (1.0 + cx.bass * 5.0)))
+                row = np.roll(city[src], shift)
+                row[(d + int(cx.t * 3)) % 3::3] = False
+                lake.a[shore + d] = row
+        lake.hspan(shore, 0, W - 1)
+        blit(cx.put, cx.iy, cx.ix, [(sky, cx.c.dim), (lake, cx.c.at(0.35)), (wall, cx.c.at(0.18)), (low, cx.c.at(0.45)),
+                                    (mid, cx.c.at(0.7)), (top, cx.c.at(0.95)), (needle, cx.c.text), (beacon, cx.c.accent)])
+
+
+# Pops and Danny on the porch rail, from the photo in assets/images: 4 bits a dot, 0 is outside the outline.
+PORCH_SIZE = (72, 62)
+PORCH = (
+    'c-no{ZEO=|902frP#M9%?z)W#A$Zqr3u>ahyDk_%Xxr<U`a!qdwcSXF$nM(02gR*-*ZP9M>|KjUh`_F8^JOGk*KU~+kgeU;Xl4TI2E-VR+d@AW'
+    'Bg$R^NN`)*$LmbiLp$zcfBnBa&;Oshq9WB(T=dX~uKwa7s?};y;-$6JjN>Q*uf>>7+koMSW-Ycc7A=NAg~M?aMKL{wLL~(m#Z8d%4|om6YLB8Q'
+    'WQLK#j8`2+U_=8!P(g;O8}txVYKGu93UOWKr&=9qIJrjjnWjsWUZd+;gNve<TM;d8fuJV~a-XlAv~nC$_+-Tx5%O~`!L-J~H^ifYn_}KUq2~(v'
+    'LQHhiY>RTd*9-A`v37=KYbCi=S3n=xJl<{<*+VlEvC}&XxI8I3+MRO~$uNcfZ>sBfey1pLA1J|XDEi-}SVz0O!EYq%{LHxAfTGBb2U&Doo!WDO'
+    'J&}oZTg;d;_qQLY+YyMhy~a4fOiu$rVknN3t5Y8z2@odu1puZ`84Q$JSsO?-*T?6289j<rD!h-NX-dhCJdx*(SK4wBIxsg#nQ1o1D4gdWu0{C)'
+    'EeFYNn#!?K9nN2EGe@Eb3T?|KeJrCSSGF2Q^K&=RG>W`(aC;`ku`F$KlQ@QJ4XceK1X*7y9p0V}vks1OaI_i4aeOuUvG-f8Rjr3#oc6JT$nh*q'
+    'VmMBIm@jUz+WD5mxai;onYGdkhNG7J$&0VhJh%Hste0nB9dcV)g|!ydRxHvECO)4``rh0!?qfLyBXBkMu-x-wU~bxN+&V3D9EA~DgDcOxgS$Ej'
+    '<}TC7(=$Upj#e61vqeZOr@%}%4egkSg;&_3;z#Y7tBGvVZH6kN@gbg4xW=QJDGzQAWCoi}kij2`h!lyNtpOEp?Dl|}GgK2w2)z-RBMI^W-VkZZ'
+    'j=SlRE}g=?zGmFu2&s5|@{`OUV;h;lU6FW9W^h`Hsu*Mwv+b;Hc(%o^M9Xf1u=T0==KK`r5QguZb4Fsa=r$AfVKx6eKge>8$C2~)zPKzhW}<OY'
+    ')p(lAbhDi2B;022NXjBd;;zv=Z(63(ZM*1m@Lq#6nv^BC8Q(vm;=hfzD60*sK}tQ5cu+}>?^o4c_)Ra94N$q>Q09-sdL@R$4|J$HJCEpU>R?ml'
+    '$x=b#2{%Q)E2#L09yTCav<HH1q2AG1jwZc(@{MQq1|S69WkX=x5js0JXr)Q#=fCG0H;$$e7(#VsjS%d(;?|H>@8ln=d|x{W?h+(nM(drD=VF;B'
+    'Ci$ZitI5CC1;9PKo6^-;w<P27@|Y|M{?66n7l;$SPDd+Ysi3yRWBuPw3`wHDZ*^DK8*RpFuaDa0JLrw{fxD?$(J#bTzk1h>=#YwIrwFRa7>%Z~'
+    '-!0tmdZhUEe{mFKo%LwfQ$EKjs4Nb$$uTf;K=600aB&KNdx0NXOb}8*AY~)qR{!nvFJ7n6xx$$Q06!+rEk09T0nwVuSSks+mTm@J&gk`(D@kM*'
+    'ruwz1Z0p5lOMO}R+QKs3e<|#3?Efk^tff%s>|jcFDE(_>A7Lt$0T{0skbAt&f!w<fj3ICplRbQVYUzNlRbS=@%i+ywe|x}{$mPx=kky1hc<IMk'
+    'DdfYdqhRRRwne`j^yV1chqj)kS>D&6uL=e~Y9bP8Iq_^bps;f1n?M)D^Sls<j_!qDc6Yn*#GeC;yTza+ANxxQUe=ehf+U0@KM~k=<M)k3Vi=6o'
+    '^0FkIy<M^qT+lEyD@mcS#(iI5du;|R9cgs73sUEoC8;H24P)g*f2gkPtsFO=0NKzT+QakGXLTk2086}MhX')
+
+
+def porch():
+    """The shaded figures as an array of 0 (outside) and 1..15 (dark to light)."""
+    raw = np.frombuffer(zlib.decompress(base64.b85decode(PORCH)), dtype=np.uint8).reshape(PORCH_SIZE[0], -1)
+    return np.stack((raw >> 4, raw & 15), axis=2).reshape(PORCH_SIZE)
+
+
+BAYER = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + 0.5) / 16.0
+
+
+class Shoreline(Visual):
+    """An evening at the ocean, after the photo of Pops and Dan. The music is the tide."""
+
+    name = "Shoreline"
+
+    def __init__(self):
+        self.phase = 0.0
+        self.swell = np.zeros(3)
+        self.who = porch()
+
+    def draw(self, cx):
+        W, H = cx.w * 2, cx.h * 4
+        self.swell += (np.array([cx.bass, cx.mid, cx.high]) - self.swell) * (1 - math.exp(-cx.dt * 5.0))
+        self.phase += cx.dt * (0.55 + self.swell[0] * 1.1)
+        hz = int(H * 0.46)
+        sun, haze, rock, far, near, glint, body, people = (Canvas(cx.w, cx.h) for _ in range(8))
+        sx, sr = W * 0.17, H * (0.15 + 0.05 * self.swell[0])
+        for y in range(int(hz - H * 0.10 - sr), hz):                      # the sun, sliced by haze near the water
+            half = max(sr * sr - (y - (hz - H * 0.10)) ** 2, 0.0) ** 0.5
+            if half and not ((hz - y) < H * 0.12 and (hz - y) % 3 == 0):
+                sun.hspan(y, sx - half, sx + half)
+        for k in range(3):
+            y = int(H * (0.10 + 0.09 * k))
+            xs = np.arange(W)
+            on = np.sin(xs * (0.021 + 0.006 * k) + k * 2.0 + cx.t * 0.08) + 0.4 * np.sin(xs * 0.07 + k) > 0.75 - self.swell[2]
+            haze.a[y, xs[on & (xs % 2 == k % 2)]] = True
+        stack = max(W * 0.44, sx + H * 0.62)
+        for cxr, w, h in ((stack, H * 0.23, H * 0.36), (stack - H * 0.32, H * 0.045, H * 0.12)):      # sea stacks
+            for x in range(int(cxr - w), int(cxr + w) + 1):
+                u = (x - cxr) / max(w, 1e-6)
+                y0 = hz - h * max(1 - abs(u) ** 1.9, 0) * (1 + 0.05 * math.sin(x * 1.9))
+                rock.a[max(int(y0), 0):hz + 1, x] = True
+        for x in range(int(W * 0.60), W):                                  # headland
+            u = (x - W * 0.60) / (W * 0.40)
+            y0 = hz - H * 0.12 * min(u * 3.2, 1) * (0.75 + 0.25 * math.sin(u * 7.0))
+            rock.a[int(y0) + (x % 2):hz + 1:2, x] = True
+        xs = np.arange(W)
+        rows = max(int((H - hz) / 4), 3)
+        for r in range(rows):                                              # waves come in, wider and taller as they get close
+            f = (r + (self.phase * 0.6) % 1.0) / rows
+            y0 = hz + 1 + (H - hz) * f ** 1.5
+            amp = (0.4 + 5.0 * self.swell[0] * f + 1.6 * self.swell[1]) * (0.3 + f)
+            y = y0 + amp * np.sin(xs * (0.16 - 0.10 * f) + r * 1.9 + self.phase * (1.6 + 0.3 * r)) \
+                + 0.5 * amp * np.sin(xs * 0.043 - self.phase + r)
+            foam = np.sin(xs * 0.09 + r * 2.4 + self.phase) > 0.1 - self.swell[2]
+            keep = foam | (xs % 2 == 0)
+            (near if f > 0.45 else far).points(xs[keep], y[keep])
+            shine = np.abs(xs - sx) < sr * (0.5 + f) * (0.6 + 0.4 * np.sin(r * 2.1 + self.phase * 3))
+            glint.points(xs[shine & (xs % 2 == r % 2)], y[shine & (xs % 2 == r % 2)])
+        ph = max(int(H * 0.82), 14)                                        # the two of them, on the rail
+        pw = max(int(ph * PORCH_SIZE[1] / PORCH_SIZE[0]), 10)
+        yy = (np.arange(ph) * PORCH_SIZE[0] / ph).astype(int)
+        xx = (np.arange(pw) * PORCH_SIZE[1] / pw).astype(int)
+        shade = self.who[np.ix_(yy, xx)]
+        x0, y0 = int(W * 0.95) - pw, H - ph
+        if x0 > 2:
+            fig = shade > 0
+            pad = np.zeros((ph + 2, pw + 4), dtype=bool)
+            for dy in range(3):
+                for dx in range(5):
+                    pad[dy:dy + ph, dx:dx + pw] |= fig
+            hole = np.zeros((H, W + 4), dtype=bool)
+            hole[y0 - 2:H, x0 - 2:x0 + pw + 2] = pad[: H - y0 + 2]
+            for cv in (sun, haze, rock, far, near, glint):                # nothing shows through them
+                cv.a[hole[:, :W]] = False
+            tile = np.tile(BAYER, (ph // 4 + 1, pw // 4 + 1))[:ph, :pw]
+            inner = fig.copy()
+            inner[1:, 1:-1] &= fig[:-1, 1:-1] & fig[1:, :-2] & fig[1:, 2:]
+            dark = (np.add.outer(np.arange(ph), np.arange(pw)) % 2 == 0) & (shade < 3)
+            body.a[y0:H, x0:x0 + pw] = fig & (~inner | dark)
+            people.a[y0:H, x0:x0 + pw] = fig & ((shade - 1) / 14.0 > tile)
+        blit(cx.put, cx.iy, cx.ix, [(haze, cx.c.at(0.35)), (sun, cx.c.at(0.85)), (rock, cx.c.at(0.12)), (far, cx.c.at(0.3)),
+                                    (near, cx.c.at(0.55)), (glint, cx.c.at(0.95)), (body, cx.c.at(0.42)), (people, cx.c.accent)])
+
+
 def make_all():
     return [Waterfall(), Scope(), Vector(), Radial(), Vinyl(), Reel(), Fire(), Starfield(), Ripples(), Matrix(),
-            Tunnel(), Plasma(), Aurora(), VUMeters()]
+            Tunnel(), Plasma(), Aurora(), VUMeters(), Skyline(), Shoreline()]

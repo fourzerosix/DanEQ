@@ -278,7 +278,7 @@ class Chorus(Effect):
         d = base * (1.0 + 0.35 * p["depth"] * np.sin(TAU * t))
         self.ph = (self.ph + n / self.rate * p["rate"]) % 1.0
         wet = self.line.run(x, d)
-        return _mix(x, wet, p["mix"] * 0.6) + wet * 0.0
+        return _mix(x, wet, p["mix"] * 0.6)
 
 
 class Phaser(Effect):
