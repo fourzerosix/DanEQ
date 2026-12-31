@@ -169,7 +169,7 @@ class ParecSource:
             ["parec", f"--device={device}", f"--rate={rate}", "--channels=2",
              "--format=float32le", f"--latency-msec={latency_ms}",
              "--client-name=DanEQ", "--stream-name=capture"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def __iter__(self):
         n = self.block * 8
@@ -194,7 +194,7 @@ class FfmpegSource:
             self.proc = subprocess.Popen(
                 ["ffmpeg", "-v", "quiet", "-i", self.path, "-vn", "-f", "f32le",
                  "-ac", "2", "-ar", str(self.rate), "-"],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
             got = 0
             while True:
                 buf = self.proc.stdout.read(n)

@@ -27,12 +27,16 @@ class Tui:
         self.stream = pyte.ByteStream(self.screen)
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
-            os.environ.update(TERM="xterm-256color", LANG="C.UTF-8", LC_ALL="C.UTF-8",
-                              XDG_CONFIG_HOME=str(tmp_path / "cfg"), HOME=str(tmp_path / "home"))
+            env = dict(os.environ, TERM="xterm-256color", LANG="C.UTF-8", LC_ALL="C.UTF-8",
+                       XDG_CONFIG_HOME=str(tmp_path / "cfg"), HOME=str(tmp_path / "home"))
             if terminfo:
-                os.environ["TERMINFO"] = terminfo
+                env["TERMINFO"] = terminfo
+            for name in ("LINES", "COLUMNS"):               # curses would believe these over the real window size
+                env.pop(name, None)
             os.makedirs(str(tmp_path / "home"), exist_ok=True)
-            os.execvp(sys.executable, [sys.executable, "-m", "daneq"] + args)
+            # Pass env explicitly: GNU readline, which pytest loads, puts LINES=24 and COLUMNS=80 in the C
+            # environment behind Python's back, and a plain exec would hand those to the app.
+            os.execve(sys.executable, [sys.executable, "-m", "daneq"] + args, env)
         self.rows, self.cols = rows, cols
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
@@ -127,6 +131,7 @@ def test_main_screen_menu_and_speed_tab(tui):
     t = tui(["--demo", "pink", "--no-output"])
     assert t.wait_for("DanEQ v"), t.text()
     assert "Equalizer 10-band" in t.text() and "Spectrum" in t.text()
+    assert max(len(ln.rstrip()) for ln in t.screen.display) == 120      # it fills the window the test asked for
     t.send("f", "BTAB")                                     # FX rack, then the last tab: Speed
     assert t.wait_for("SCREW") and "SCREW" in t.text() and "Pitch" in t.text() and "Tempo" in t.text()
     t.send("f", "ESC")
@@ -135,7 +140,7 @@ def test_main_screen_menu_and_speed_tab(tui):
 
 
 def test_transport_bar_and_keys_for_file_playback(tui, tmp_path):
-    a, b = make_wav(tmp_path / "a-one.wav"), make_wav(tmp_path / "b-two.wav")
+    a, b = make_wav(tmp_path / "a-one.wav", 60), make_wav(tmp_path / "b-two.wav", 60)
     t = tui([a, b, "--no-output"])
     assert t.wait_for("[||]") and "1/2" in t.text() and "a-one" in t.text(), t.text()
     t.send(" ")
@@ -146,6 +151,30 @@ def test_transport_bar_and_keys_for_file_playback(tui, tmp_path):
     assert t.wait_for("0:0")
     t.send("S", "R")
     assert t.wait_for("[S]") and t.wait_for("[R:all]")
+
+
+def test_ffmpeg_does_not_steal_the_keyboard(tui, tmp_path, monkeypatch):
+    """A stand-in ffmpeg that, like the real one, reads any key it can get hold of."""
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "ffmpeg").write_text(f"""#!{sys.executable}
+import os, threading
+def keys():
+    while os.read(0, 1):
+        pass
+threading.Thread(target=keys, daemon=True).start()
+while True:
+    os.write(1, bytes(65536))
+""")
+    (tools / "ffmpeg").chmod(0o755)
+    monkeypatch.setenv("PATH", str(tools) + os.pathsep + os.environ["PATH"])
+    song = tmp_path / "song.m4a"
+    song.write_bytes(b"not something soundfile can read" * 100)
+    t = tui([str(song), "--no-output"])
+    assert t.wait_for("[||]"), t.text()
+    for want in ("all", "one", "off", "all", "one", "off"):
+        t.send("R")
+        assert t.wait_for(f"[R:{want}]", 10), t.text()
 
 
 def test_file_browser_plays_the_selected_file(tui, tmp_path):

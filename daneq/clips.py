@@ -103,7 +103,7 @@ def slice_audio(url: str, dest: Path, start: float, length: float) -> Path:
     cmd = ["ffmpeg", "-v", "error", "-y", "-ss", str(start), "-t", str(length), "-i", url, "-vn",
            "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le", str(tmp)]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ClipError(f"could not cut the clip: {exc}")
     if r.returncode != 0 or not tmp.exists() or tmp.stat().st_size < 1000:

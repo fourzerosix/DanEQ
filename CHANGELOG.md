@@ -13,6 +13,7 @@
 - New art: a slim header, an icon, a social card and three prints made from family photos
 - Fix: dragging faders, dots and panel borders works in real terminals; DanEQ asked them for clicks but never for movement
 - Mouse events no longer depend on the curses version, so Macs get the modern form too: clicks work past column 223
+- Fix: `ffmpeg` no longer swallows key presses while it decodes a track (m4a, AAC, or anything when `soundfile` is not installed)
 - Fix: `Esc` opens the menu, but keys the terminal library has no name for no longer do
 - Fix: faders, presets and bypass no longer click; changes crossfade over one block. Pause, play and seek fade too
 - Fix: a playlist whose first track cannot be read skips it instead of sitting there silent

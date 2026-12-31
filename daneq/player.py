@@ -159,7 +159,7 @@ class FfmpegDecoder(Decoder):
         if shutil.which("ffprobe"):
             try:
                 r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration:format_tags=title,artist",
-                                    "-of", "default=nw=1", path], capture_output=True, text=True, timeout=15)
+                                    "-of", "default=nw=1", path], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
                 tags = dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l)
                 d = tags.get("duration", "")
                 self.duration = float(d) if d and d != "N/A" else None
@@ -187,9 +187,10 @@ class FfmpegDecoder(Decoder):
 
     def seek(self, seconds):
         self._kill()
+        # Without its own stdin, ffmpeg reads the keyboard too and swallows keys meant for the interface.
         self.proc = subprocess.Popen(
             ["ffmpeg", "-v", "quiet", "-ss", f"{max(seconds, 0):.3f}", "-i", self.path, "-vn", "-f", "f32le",
-             "-ac", "2", "-ar", str(self.rate), "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+             "-ac", "2", "-ar", str(self.rate), "-"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def read(self, n):
         raw = self.proc.stdout.read(n * 8)
