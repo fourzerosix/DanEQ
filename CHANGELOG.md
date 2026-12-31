@@ -11,6 +11,9 @@
 - Two new views, Skyline (the city from the logo) and Shoreline (after the photo of Pops and Dan), and two themes, `emerald` and `shoreline`
 - Eight real recordings in the clip library: Bessie Smith and Louis Armstrong, Rhapsody in Blue, King Oliver, US Air Force bands, Satie
 - New art: a slim header, an icon, a social card and three prints made from family photos
+- Fix: dragging faders, dots and panel borders works in real terminals; DanEQ asked them for clicks but never for movement
+- Mouse events no longer depend on the curses version, so Macs get the modern form too: clicks work past column 223
+- Fix: `Esc` opens the menu, but keys the terminal library has no name for no longer do
 - Fix: faders, presets and bypass no longer click; changes crossfade over one block. Pause, play and seek fade too
 - Fix: a playlist whose first track cannot be read skips it instead of sitting there silent
 - Fix: one missing file in a playlist no longer stops the whole playlist; names with an equals sign, `.pls` files and UTF-8 marks are read correctly

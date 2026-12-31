@@ -1,6 +1,9 @@
 """Drives the real curses interface in a pseudo-terminal and reads the screen with pyte."""
 import os
+import re
+import shutil
 import signal
+import subprocess
 import sys
 import time
 import wave
@@ -19,13 +22,15 @@ KEYS = {"RIGHT": b"\x1bOC", "LEFT": b"\x1bOD", "UP": b"\x1bOA", "DOWN": b"\x1bOB
 
 
 class Tui:
-    def __init__(self, args, tmp_path, cols=120, rows=36):
+    def __init__(self, args, tmp_path, cols=120, rows=36, terminfo=None):
         self.screen = pyte.Screen(cols, rows)
         self.stream = pyte.ByteStream(self.screen)
         self.pid, self.fd = pty.fork()
         if self.pid == 0:
             os.environ.update(TERM="xterm-256color", LANG="C.UTF-8", LC_ALL="C.UTF-8",
                               XDG_CONFIG_HOME=str(tmp_path / "cfg"), HOME=str(tmp_path / "home"))
+            if terminfo:
+                os.environ["TERMINFO"] = terminfo
             os.makedirs(str(tmp_path / "home"), exist_ok=True)
             os.execvp(sys.executable, [sys.executable, "-m", "daneq"] + args)
         self.rows, self.cols = rows, cols
@@ -66,6 +71,26 @@ class Tui:
         for k in keys:
             os.write(self.fd, KEYS.get(k, k.encode() if isinstance(k, str) else k))
             self.pump(0.25)
+
+    def mouse(self, button, x, y, release=False):
+        """Does what a terminal does: only the events the app has asked for, in the form it has asked for."""
+        on = {n for n in (1000, 1002, 1006) if n << 5 in self.screen.mode}      # pyte shifts private modes by 5
+        if not on & {1000, 1002} or (button & 32 and 1002 not in on):
+            return
+        if 1006 in on:
+            data = f"\x1b[<{button};{x + 1};{y + 1}{'m' if release else 'M'}".encode()
+        else:
+            data = b"\x1b[M" + bytes((32 + (3 if release else button), 33 + x, 33 + y))
+        os.write(self.fd, data)
+        self.pump(0.1)
+
+    def drag(self, x0, y0, x1, y1):
+        self.mouse(0, x0, y0)
+        self.mouse(32, x1, y1)
+        self.mouse(0, x1, y1, release=True)
+
+    def find(self, text):
+        return next((ln.index(text), y) for y, ln in enumerate(self.screen.display) if text in ln)
 
     def close(self):
         try:
@@ -160,28 +185,70 @@ def test_open_a_file_while_a_test_signal_plays_then_go_back(tui, tmp_path):
     t.send("DOWN", "DOWN", "DOWN")                          # Resume, Open file, Play/Pause, ...
 
 
-def test_parametric_keys_and_curve_mouse(tui):
+def test_parametric_keys(tui):
     t = tui(["--demo", "pink", "--no-output", "--preset", "Flat"])
     assert t.wait_for("Response") and "◉" in t.text(), t.text()
     t.send("RIGHT", "RIGHT", "=", "'", "y")
     assert t.until(lambda: "132.4 Hz" in t.text() and "low shelf" in t.text()), t.text()
     t.send("\\")
     assert t.until(lambda: "125 Hz" in t.text() and "bell" in t.text()), t.text()
-    t.pump(0.5)
-    y = next(i for i, ln in enumerate(t.screen.display) if "◉" in ln)
-    x = t.screen.display[y].index("◉")
-    mouse = lambda b, cx, cy, end: f"\x1b[<{b};{cx + 1};{cy + 1}{end}".encode()  # noqa: E731
-    os.write(t.fd, mouse(0, x, y, "M"))
-    t.pump(0.4)
-    os.write(t.fd, mouse(32, x + 10, y - 2, "M"))
-    t.pump(0.4)
-    os.write(t.fd, mouse(0, x + 10, y - 2, "m"))
+
+
+@pytest.fixture(params=["modern", "old"])
+def terminfo(request, tmp_path):
+    """The machine's own terminal description, and one like macOS has, which only knows the old mouse reports."""
+    if request.param == "modern":
+        return None
+    if not (shutil.which("infocmp") and shutil.which("tic")):
+        pytest.skip("needs infocmp and tic")
+    text = subprocess.run(["infocmp", "-1", "-x", "xterm-256color"], capture_output=True, text=True, check=True).stdout
+    text = re.sub(r"(?m)^\s(XM|xm|kmous)=.*\n", "", text) + "\tkmous=\\E[M,\n"
+    (tmp_path / "old.src").write_text(text)
+    subprocess.run(["tic", "-x", "-o", str(tmp_path / "terminfo"), str(tmp_path / "old.src")], check=True, capture_output=True)
+    return str(tmp_path / "terminfo")
+
+
+def test_mouse_drags_dots_and_faders(tui, terminfo):
+    t = tui(["--demo", "pink", "--no-output", "--preset", "Flat"], terminfo=terminfo)
+    assert t.wait_for("Response") and "◉" in t.text(), t.text()
+    x, y = t.find("◉")
+    t.drag(x, y, x + 10, y - 2)                             # a dot on the curve: right and up
 
     def moved():
-        spot = [(i, ln.index("◉")) for i, ln in enumerate(t.screen.display) if "◉" in ln]
-        return bool(spot) and spot[0][0] < y and spot[0][1] > x
+        spots = [(ln.index("◉"), i) for i, ln in enumerate(t.screen.display) if "◉" in ln]
+        return bool(spots) and spots[0][0] > x and spots[0][1] < y
 
     assert t.until(moved, 20), t.text()
+    assert "Resume" not in t.text()                         # the menu must not open
+    fx, fy = t.find("▐█▌  ▐█▌")
+    fx += 1                                                 # the second fader: the first one moved with its dot
+    t.drag(fx, fy, fx, fy - 4)
+    assert t.until(lambda: "band 2/10" in t.text() and "▐█▌" in t.screen.display[fy - 4], 20), t.text()
+    t.mouse(0, fx, fy - 4)
+    t.mouse(0, fx, fy - 4, release=True)
+    t.mouse(0, fx, fy - 4)
+    t.mouse(0, fx, fy - 4, release=True)                    # double click: back to zero
+    assert t.until(lambda: "+0.0dB" in t.screen.display[1], 20), t.text()
+    t.mouse(65, fx, fy)                                     # wheel down
+    assert t.until(lambda: "-0.5dB" in t.screen.display[1], 20), t.text()
+
+
+def test_unknown_keys_do_not_open_the_menu_but_esc_does(tui, terminfo):
+    t = tui(["--demo", "pink", "--no-output"], terminfo=terminfo)
+    assert t.wait_for("DanEQ v")
+    t.send("\x1b[57399u", "\x1b[I")                         # a kitty style key, a focus report
+    t.pump(0.5)
+    assert "Resume" not in t.text(), t.text()
+    t.send("ESC")
+    assert t.wait_for("Resume")
+
+
+def test_mouse_reports_are_switched_off_on_exit(tui):
+    t = tui(["--demo", "pink", "--no-output"])
+    assert t.wait_for("DanEQ v")
+    assert 1002 << 5 in t.screen.mode
+    t.send("q")
+    assert t.until(lambda: not {1000 << 5, 1002 << 5, 1006 << 5} & t.screen.mode, 20)
 
 
 def test_help_scrolls_on_a_small_terminal(tui):

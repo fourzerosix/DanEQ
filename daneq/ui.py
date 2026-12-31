@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, visuals
+from . import __version__, mouse as ms, visuals
 from .braille import Canvas, blit
 from .browser import Browser, human_size
 from .config import number
@@ -186,11 +186,7 @@ class App:
         except curses.error:
             pass
         self.scr.keypad(True)
-        if mouse:
-            try:
-                curses.mousemask(curses.ALL_MOUSE_EVENTS | curses.REPORT_MOUSE_POSITION)
-            except curses.error:
-                pass
+        self.mouse = ms.Mouse(scr, mouse)
         self.c = Colors(cfg.get("theme", "classic"), bool(cfg.get("theme_background", True)))
         self.apply_background()
 
@@ -748,12 +744,9 @@ class App:
                 self.menu = None
             return True
         elif k == curses.KEY_MOUSE:
-            try:
-                _, mx, my, _, st = curses.getmouse()
-            except curses.error:
-                return True
+            mx, my, st = self.mouse.x, self.mouse.y, self.mouse.state
             y, x, w, cnt, top = self.menu_rect
-            if (st & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED)) and x <= mx < x + w and y <= my < y + cnt:
+            if st & ms.PRESS and x <= mx < x + w and y <= my < y + cnt:
                 self.menu[-1][2] = top + my - y
                 return self.menu_activate(items, top + my - y)
             return True
@@ -910,17 +903,14 @@ class App:
         return True
 
     def browser_mouse(self):
-        try:
-            _, mx, my, _, st = curses.getmouse()
-        except curses.error:
-            return
+        mx, my, st = self.mouse.x, self.mouse.y, self.mouse.state
         b = self.browser
         y0, x0, w, rows, top = self.browser_rect
-        if st & getattr(curses, "BUTTON4_PRESSED", 0):
+        if st & ms.WHEEL_UP:
             b.move(-3)
-        elif st & getattr(curses, "BUTTON5_PRESSED", 0):
+        elif st & ms.WHEEL_DOWN:
             b.move(3)
-        elif (st & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED)) and x0 <= mx < x0 + w and y0 <= my < y0 + rows:
+        elif st & ms.PRESS and x0 <= mx < x0 + w and y0 <= my < y0 + rows:
             i = top + my - y0
             if 0 <= i < len(b.entries):
                 if i == b.idx:
@@ -1068,22 +1058,19 @@ class App:
         self.kidx = 0
 
     def on_mouse(self):
-        try:
-            _, mx, my, _, st = curses.getmouse()
-        except curses.error:
-            return
+        mx, my, st = self.mouse.x, self.mouse.y, self.mouse.state
         L = self.lay
-        if st & curses.BUTTON1_RELEASED:
+        if st & ms.RELEASE:
             self.drag = None
             return
-        if (st & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED)):
+        if st & ms.PRESS:
             for ty, tx, tw, action in self.tbar:
                 if my == ty and tx <= mx < tx + tw:
                     self.transport(action, mx)
                     return
-        wheel = (1 if st & getattr(curses, "BUTTON4_PRESSED", 0) else -1 if st & getattr(curses, "BUTTON5_PRESSED", 0) else 0)
-        pressed = st & (curses.BUTTON1_PRESSED | curses.BUTTON1_CLICKED)
-        moving = st & curses.REPORT_MOUSE_POSITION
+        wheel = 1 if st & ms.WHEEL_UP else -1 if st & ms.WHEEL_DOWN else 0
+        pressed = st & ms.PRESS
+        moving = st & ms.MOVE
         if self.nerd_on or not L:
             return
         if pressed and my in (L["by"] - 1, L["by"]):
@@ -1124,7 +1111,7 @@ class App:
             i = band if inside else self.sel
             self.sel = i
             self.nudge(0.5 * wheel, i)
-        elif st & getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0) and inside:
+        elif st & ms.DOUBLE and inside:
             self.sel = band
             self.set_band(band, 0.0)
         elif (pressed or (self.drag == "fader" and moving)) and inside:
@@ -1420,12 +1407,12 @@ class App:
                 self.fps_now, frames, fps_t = frames / (now - fps_t), 0, now
             spent = time.monotonic() - now
             self.scr.timeout(max(1, int((1.0 / self.fps - spent) * 1000)))
-            k = self.scr.getch()
+            k = self.mouse.getch()
             while k != -1:
                 if not self.on_key(k):
                     return
                 self.scr.timeout(0)
-                k = self.scr.getch()
+                k = self.mouse.getch()
 
 
 def run(engine, eq, fx, cfg, info, mouse=True, collector=None, speed=None, notice=""):
@@ -1441,6 +1428,7 @@ def run(engine, eq, fx, cfg, info, mouse=True, collector=None, speed=None, notic
         try:
             app.run()
         finally:
+            app.mouse.close()
             out.update(app.state())
 
     curses.wrapper(main)
